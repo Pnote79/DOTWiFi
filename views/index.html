@@ -1,0 +1,615 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📶</text></svg>">
+<title>Dashboard Layanan Wi-Fi — KWHotspot / DOiTWiFi</title>
+<link rel="stylesheet" href="assets/frontend/css/portal.css?v={{APP_VER}}">
+{{APP_CONFIG}}
+</head>
+
+<body>
+<div id="popup" class="popup" role="alert" aria-live="assertive"></div>
+<div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+
+<div class="app-shell">
+    <!-- ==================== SIDEBAR ==================== -->
+    <aside class="sidebar" id="sidebar" aria-label="Navigasi Dashboard">
+        <div class="sidebar-brand">
+            <div class="brand-lockup">
+                <div class="brand-icon" aria-hidden="true">
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+                        <path d="M256 416a32 32 0 1 0 32 32 32 32 0 0 0-32-32Zm0-128a160 160 0 0 0-113.14 46.86l22.63 22.63a128 128 0 0 1 181 0l22.63-22.63A160 160 0 0 0 256 288Zm0-128a288 288 0 0 0-203.14 84.86l22.63 22.63a256 256 0 0 1 360.94 0l22.63-22.63A288 288 0 0 0 256 160Z"/>
+                    </svg>
+                </div>
+                <div>
+                    <div class="brand-title"><span class="logo-kw">KWH</span><span class="logo-hotspot">otspot</span></div>
+                    <div class="brand-sub">DOiTWiFi Smart Portal</div>
+                </div>
+            </div>
+            <button class="sidebar-close" id="sidebar-close" type="button" aria-label="Tutup menu">&times;</button>
+        </div>
+
+        <div class="sidebar-status">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="sidebar-status-text">Layanan Aktif · 24/7</span>
+        </div>
+
+        <nav class="sidebar-nav">
+            <div>
+                <div class="nav-group-label">Menu Utama</div>
+                <div class="nav-list" role="tablist">
+                    <button class="nav-item tab active" data-tab="dashboard" type="button" role="tab">
+                        <span class="nav-ico">🏠</span>
+                        <span>Dashboard</span>
+                        <span class="nav-pill">Home</span>
+                    </button>
+                    <button class="nav-item tab" data-tab="beli" type="button" role="tab">
+                        <span class="nav-ico">🛒</span>
+                        <span>Beli Paket</span>
+                        <span class="nav-pill" id="nav-paket-count">Hotspot</span>
+                    </button>
+                    <button class="nav-item tab" data-tab="tagihan" type="button" role="tab">
+                        <span class="nav-ico">🔍</span>
+                        <span>Cek Tagihan &amp; Voucher</span>
+                    </button>
+                    <button class="nav-item tab" data-tab="topup" type="button" role="tab">
+                        <span class="nav-ico">🏪</span>
+                        <span>Portal Seller</span>
+                    </button>
+                </div>
+            </div>
+
+            <div>
+                <div class="nav-group-label">Akses Cepat</div>
+                <div class="nav-list">
+                    <a class="nav-item" href="http://login.kwhotspot.net">
+                        <span class="nav-ico">📶</span>
+                        <span>Login Hotspot</span>
+                    </a>
+                    <a class="nav-item" href="simple/login">
+                        <span class="nav-ico">⚙️</span>
+                        <span>Admin &amp; Seller Panel</span>
+                    </a>
+                    <a class="nav-item" href="http://192.168.45.252:8099">
+                        <span class="nav-ico">🛡️</span>
+                        <span>Status Koneksi / Isolir</span>
+                    </a>
+                </div>
+            </div>
+        </nav>
+
+        <div class="sidebar-footer">
+            <div class="support-card">
+                <div class="support-card-title">Butuh Bantuan Admin?</div>
+                <div class="support-card-desc">Pemasangan Wi-Fi baru, kerjasama voucher, atau kendala pembayaran.</div>
+                <a class="support-btn" href="https://wa.me/6288216096137" target="_blank" rel="noopener noreferrer">
+                    💬 Chat WhatsApp Admin
+                </a>
+            </div>
+        </div>
+    </aside>
+
+    <!-- ==================== MAIN WORKSPACE ==================== -->
+    <div class="main-wrap">
+        <header class="topbar">
+            <div class="topbar-left">
+                <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Buka menu">☰</button>
+                <div class="topbar-title-group">
+                    <h1 class="topbar-title" id="topbar-title">Dashboard Layanan</h1>
+                    <p class="topbar-sub" id="topbar-sub">Internet untuk kebaikan · Kelola voucher &amp; tagihan Wi-Fi Anda</p>
+                </div>
+            </div>
+
+            <div class="topbar-right">
+                <form class="quick-search" id="topbar-search-form" autocomplete="off">
+                    <input id="topbar-search-input" type="text" placeholder="Cari ID / WA / Voucher..." maxlength="64">
+                    <button type="submit" aria-label="Cari cepat">🔍</button>
+                </form>
+                <div class="topbar-chip qris-on" id="topbar-qris-chip">⚡ QRIS Otomatis</div>
+                <div class="topbar-chip clock-chip" id="live-clock">--:--</div>
+            </div>
+        </header>
+
+        <main class="content">
+            <!-- Navigasi cepat bottom-bar untuk layar HP -->
+            <nav class="mobile-tabs" role="tablist" aria-label="Menu Mobile">
+                <button class="tab active" data-tab="dashboard" type="button" role="tab">
+                    <span class="mt-ico" aria-hidden="true">🏠</span>
+                    <span class="mt-lbl">Home</span>
+                </button>
+                <button class="tab" data-tab="beli" type="button" role="tab">
+                    <span class="mt-ico" aria-hidden="true">🛒</span>
+                    <span class="mt-lbl">Beli Paket</span>
+                </button>
+                <button class="tab" data-tab="tagihan" type="button" role="tab">
+                    <span class="mt-ico" aria-hidden="true">🔍</span>
+                    <span class="mt-lbl">Cek</span>
+                </button>
+                <button class="tab" data-tab="topup" type="button" role="tab">
+                    <span class="mt-ico" aria-hidden="true">🏪</span>
+                    <span class="mt-lbl">Seller</span>
+                </button>
+            </nav>
+
+            <!-- ==================== PANEL 0: DASHBOARD OVERVIEW ==================== -->
+            <section class="tab-panel active" id="tab-dashboard">
+                <div class="dash-hero">
+                    <div class="hero-copy">
+                        <div class="hero-eyebrow">✨ Portal Resmi KWHotspot · DOiTWiFi</div>
+                        <h2>Internet Cepat, Pembayaran QRIS Otomatis Seketika</h2>
+                        <p>
+                            Beli voucher hotspot, cek rincian tagihan member bulanan, top up masa aktif,
+                            hingga pantau status voucher Anda langsung dari satu dashboard modern.
+                        </p>
+                        <div class="hero-actions">
+                            <button class="btn-hero primary" type="button" data-goto="beli">🛒 Beli Paket Sekarang</button>
+                            <button class="btn-hero ghost" type="button" data-goto="tagihan">🔍 Cek Tagihan / Voucher</button>
+                        </div>
+                    </div>
+                    <div class="hero-visual">
+                        <div class="hero-mini-row">
+                            <span>Status Jaringan</span>
+                            <strong id="hero-router-name">KWHotspot · Online</strong>
+                        </div>
+                        <div class="hero-mini-divider"></div>
+                        <div class="hero-mini-row">
+                            <span>Verifikasi QRIS</span>
+                            <strong id="hero-qris-mode">Otomatis</strong>
+                        </div>
+                        <div class="hero-mini-divider"></div>
+                        <div class="hero-mini-row">
+                            <span>Jatuh Tempo</span>
+                            <strong id="hero-due-day">Tgl 5 / Bulan</strong>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 4 KPI CARDS -->
+                <div class="kpi-grid">
+                    <div class="kpi-card">
+                        <div>
+                            <div class="kpi-label">Paket Hotspot</div>
+                            <div class="kpi-value" id="kpi-hotspot-count">-</div>
+                            <div class="kpi-sub" id="kpi-hotspot-min">Mulai dari Rp 2.000</div>
+                        </div>
+                        <div class="kpi-icon blue">🎫</div>
+                    </div>
+
+                    <div class="kpi-card">
+                        <div>
+                            <div class="kpi-label">Paket Bulanan</div>
+                            <div class="kpi-value" id="kpi-bulanan-count">-</div>
+                            <div class="kpi-sub" id="kpi-bulanan-min">Berlangganan rumahan</div>
+                        </div>
+                        <div class="kpi-icon violet">📅</div>
+                    </div>
+
+                    <div class="kpi-card">
+                        <div>
+                            <div class="kpi-label">Sistem Pembayaran</div>
+                            <div class="kpi-value" id="kpi-qris-status">QRIS Auto</div>
+                            <div class="kpi-sub" id="kpi-qris-sub">Voucher terbit otomatis</div>
+                        </div>
+                        <div class="kpi-icon green">⚡</div>
+                    </div>
+
+                    <div class="kpi-card">
+                        <div>
+                            <div class="kpi-label">Jatuh Tempo Member</div>
+                            <div class="kpi-value" id="kpi-due-day">Tgl 5</div>
+                            <div class="kpi-sub">Setiap bulan berjalan</div>
+                        </div>
+                        <div class="kpi-icon amber">🗓️</div>
+                    </div>
+                </div>
+
+                <!-- MAIN DASHBOARD 2-COLUMN -->
+                <div class="dash-grid">
+                    <div class="dash-stack">
+                        <!-- Quick Package Selection -->
+                        <div class="card">
+                            <div class="card-head">
+                                <div>
+                                    <h3>Paket Hotspot Populer</h3>
+                                    <p>Klik paket untuk langsung menuju form pembelian QRIS</p>
+                                </div>
+                                <button class="link-btn" type="button" data-goto="beli">Lihat Semua →</button>
+                            </div>
+                            <div class="quick-paket-grid" id="dash-quick-paket"></div>
+
+                            <div class="portal-links-grid">
+                                <a class="portal-tile" href="hotspot/index.html">
+                                    <span class="portal-tile-ico">📶</span>
+                                    <span class="portal-tile-title">Login Hotspot</span>
+                                    <span class="portal-tile-sub">Masukkan kode voucher</span>
+                                </a>
+                                <a class="portal-tile" href="simple/login">
+                                    <span class="portal-tile-ico">⚙️</span>
+                                    <span class="portal-tile-title">Panel Admin</span>
+                                    <span class="portal-tile-sub">Kelola MikroTik &amp; Seller</span>
+                                </a>
+                                <a class="portal-tile" href="error.html">
+                                    <span class="portal-tile-ico">🛡️</span>
+                                    <span class="portal-tile-title">Cek Isolir</span>
+                                    <span class="portal-tile-sub">Status koneksi perangkat</span>
+                                </a>
+                            </div>
+                        </div>
+
+                        <!-- Payment Methods Card -->
+                        <div class="card">
+                            <div class="card-head">
+                                <div>
+                                    <h3>Metode Pembayaran Didukung</h3>
+                                    <p>Mendukung semua e-wallet dan mobile banking via QRIS maupun transfer</p>
+                                </div>
+                            </div>
+                            <div class="pay-chips">
+                                <span class="pay-chip highlight">📱 QRIS Otomatis</span>
+                                <span class="pay-chip">💳 DANA</span>
+                                <span class="pay-chip">💚 GoPay</span>
+                                <span class="pay-chip">🏧 BRI</span>
+                                <span class="pay-chip">🏦 Transfer Bank</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="dash-stack">
+                        <!-- Quick Lookup Widget -->
+                        <div class="card">
+                            <div class="card-head">
+                                <div>
+                                    <h3>Cek Tagihan &amp; Voucher Cepat</h3>
+                                    <p>Masukkan No ID (mis. 012), No WA, atau kode voucher</p>
+                                </div>
+                            </div>
+                            <form class="search-form" id="dash-search-form">
+                                <div class="field" style="margin-bottom:0;">
+                                    <input id="dash-search-input" type="text" placeholder="Contoh: 012, 081234567890, ABCD" autocomplete="off" maxlength="64" required>
+                                </div>
+                                <button class="action-button primary" id="dash-search-button" type="submit">🔍 Cek Sekarang</button>
+                            </form>
+                        </div>
+
+                        <!-- 3-Step Guide -->
+                        <div class="card">
+                            <div class="card-head">
+                                <div>
+                                    <h3>Cara Aktivasi Cepat</h3>
+                                    <p>3 langkah mudah langsung terhubung internet</p>
+                                </div>
+                            </div>
+                            <div class="step-list">
+                                <div class="step-row">
+                                    <div class="step-num">1</div>
+                                    <div class="step-body">
+                                        <strong>Pilih Paket atau Cek ID Member</strong>
+                                        <span>Pilih paket Hotspot/Bulanan atau cari tagihan Anda menggunakan No ID / No WA.</span>
+                                    </div>
+                                </div>
+                                <div class="step-row">
+                                    <div class="step-num">2</div>
+                                    <div class="step-body">
+                                        <strong>Scan QRIS Sesuai Nominal Unik</strong>
+                                        <span>Bayar tepat sesuai nominal yang muncul di layar agar sistem otomatis mengenali transaksi.</span>
+                                    </div>
+                                </div>
+                                <div class="step-row">
+                                    <div class="step-num">3</div>
+                                    <div class="step-body">
+                                        <strong>Voucher Terbit &amp; Wi-Fi Aktif</strong>
+                                        <span>Kode voucher langsung tampil di layar &amp; siap dipakai di halaman login hotspot.</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ==================== PANEL 1: BELI PAKET ==================== -->
+            <section class="tab-panel" id="tab-beli">
+                <div class="buy-layout">
+                    <div class="card">
+                        <h2 class="section-title">Pilih Paket Internet</h2>
+                        <p class="section-desc">Ketuk paket pilihan Anda — form Data Pemesan &amp; QRIS langsung terbuka tanpa perlu scroll.</p>
+
+                        <div class="jenis-switch" role="radiogroup" aria-label="Jenis paket">
+                            <label class="jenis-option">
+                                <input type="radio" name="jenis" value="hotspot" checked>
+                                <span>🎫 Voucher Hotspot</span>
+                            </label>
+                            <label class="jenis-option">
+                                <input type="radio" name="jenis" value="bulanan">
+                                <span>📅 Member Bulanan</span>
+                            </label>
+                        </div>
+
+                        <!-- Kartu paket dirender portal.js dari APP_CONFIG.paket (tabel profiles) -->
+                        <div class="paket-grid" id="paket-grid"></div>
+
+                        <div class="assurance-note" style="margin-top:16px;">
+                            🔒 Pembayaran QRIS terverifikasi otomatis 24 jam. Kode voucher langsung tampil setelah pembayaran berhasil.
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ==================== PANEL 2: CEK TAGIHAN & VOUCHER ==================== -->
+            <section class="tab-panel" id="tab-tagihan">
+                <div class="split-grid">
+                    <div class="card">
+                        <h2 class="section-title">Cek Tagihan &amp; Status Voucher</h2>
+                        <p class="section-desc">
+                            Masukkan <b>No ID</b>, <b>No WA</b>, atau <b>kode voucher</b> untuk melihat rincian tagihan member
+                            atau status masa aktif voucher Anda.<br>
+                            <b>Bayar QRIS → voucher terbit otomatis.</b>
+                        </p>
+
+                        <form class="search-form" id="search-form">
+                            <div class="field">
+                                <label for="search-input">No ID / No WA / Kode Voucher</label>
+                                <input id="search-input" name="q" type="text" inputmode="text"
+                                       placeholder="Contoh: 012, 081234567890, atau ABCD1234"
+                                       autocomplete="off" maxlength="64" required>
+                            </div>
+                            <button class="action-button primary big" id="search-button" type="submit">🔍 Cek Sekarang</button>
+                        </form>
+
+                        <div class="hint-chips">
+                            <span class="hint-chip">No ID: 3 digit akhir IP (mis. 012)</span>
+                            <span class="hint-chip">No WA: 08xxxxxxxxxx</span>
+                            <span class="hint-chip">Voucher: Kode login hotspot</span>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <h3 style="margin:0 0 12px;font-size:16px;">Apa yang bisa dicek di sini?</h3>
+                        <div class="step-list">
+                            <div class="step-row">
+                                <div class="step-num">📄</div>
+                                <div class="step-body">
+                                    <strong>Rincian Tagihan Member</strong>
+                                    <span>Lihat paket aktif, nominal tagihan, total data terpakai, serta tanggal jatuh tempo.</span>
+                                </div>
+                            </div>
+                            <div class="step-row">
+                                <div class="step-num">⚡</div>
+                                <div class="step-body">
+                                    <strong>Pelunasan &amp; Top Up Langsung</strong>
+                                    <span>Bayar langsung via QRIS Otomatis atau tebus kode voucher top up member.</span>
+                                </div>
+                            </div>
+                            <div class="step-row">
+                                <div class="step-num">🎫</div>
+                                <div class="step-body">
+                                    <strong>Status Voucher Hotspot</strong>
+                                    <span>Cek apakah voucher belum terpakai, sedang aktif, atau standby beserta waktu kadaluarsa.</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ==================== PANEL 3: PORTAL SELLER ==================== -->
+            <section class="tab-panel" id="tab-topup">
+                <div class="split-grid">
+                    <div class="card">
+                        <h2 class="section-title">Portal Mitra &amp; Seller KWHotspot</h2>
+                        <p class="section-desc">Kerjasama penjualan voucher Wi-Fi &amp; pemasangan jaringan internet rumahan.</p>
+
+                        <div class="benefit-grid">
+                            <div class="benefit-box">
+                                <div>💰</div>
+                                <strong>Komisi Menarik</strong>
+                                <span>Dapatkan penghasilan tambahan dari setiap penjualan voucher hotspot.</span>
+                            </div>
+                            <div class="benefit-box">
+                                <div>⚡</div>
+                                <strong>Generate Cepat</strong>
+                                <span>Buat voucher instan kapan saja langsung dari dashboard seller.</span>
+                            </div>
+                            <div class="benefit-box">
+                                <div>📊</div>
+                                <strong>Pantau Saldo &amp; Log</strong>
+                                <span>Riwayat transaksi, top up saldo, dan aktivitas tercacat rapi.</span>
+                            </div>
+                            <div class="benefit-box">
+                                <div>🤝</div>
+                                <strong>Support Penuh</strong>
+                                <span>Didukung penuh oleh tim teknis KWHotspot untuk pemasangan &amp; maintenance.</span>
+                            </div>
+                        </div>
+
+                        <div class="voucher-info">
+                            💰 Dapatkan penghasilan tambahan dengan menjadi mitra resmi penjualan voucher kami.
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <h3 style="margin:0 0 8px;font-size:17px;">Akses Login Mitra</h3>
+                        <p class="section-desc" style="margin-bottom:18px;">Pilih portal login sesuai akun yang Anda miliki.</p>
+
+                        <div class="seller-actions" id="voucher-form">
+                            <a href="simple/login" class="action-button secondary">⚙️ Login Dashboard Lokal Admin / Seller</a>
+                            <a href="https://wa.me/6288216096137?text=Halo%20Admin%2C%20saya%20ingin%20daftar%20menjadi%20Seller%20KWHotspot"
+                               target="_blank" rel="noopener noreferrer" class="action-button pay">💬 Daftar Mitra via WhatsApp</a>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <p class="footer-note">KWHotspot · DOiTWiFi — Terima kasih atas perhatian dan kerja samanya.</p>
+        </main>
+    </div>
+</div>
+
+<!-- ===== MODALS / POPUP ===== -->
+
+<!-- POPUP 0: DATA PEMESAN (terbuka otomatis saat ketuk paket) -->
+<div class="modal-overlay" id="order-form-modal" role="dialog" aria-modal="true">
+    <section class="modal-box">
+        <button class="modal-close" data-close="order-form-modal" type="button" aria-label="Tutup">&times;</button>
+        <h2>Data Pemesan</h2>
+        <p class="modal-description">Lengkapi nama &amp; nomor WhatsApp aktif untuk langsung membuat QRIS.</p>
+
+        <form class="buy-form" id="buy-form">
+            <input type="hidden" id="buy-paket-id" name="paket" value="">
+
+            <div class="summary" style="margin-top:0;">
+                <span id="sum-label">Paket dipilih</span>
+                <strong id="buy-total">-</strong>
+            </div>
+
+            <div class="field">
+                <label for="buy-name">Nama Lengkap</label>
+                <input id="buy-name" name="nama" type="text" placeholder="Masukkan nama Anda" required>
+            </div>
+            <div class="field">
+                <label for="buy-wa">No. WhatsApp</label>
+                <input id="buy-wa" name="wa" type="tel" inputmode="numeric"
+                       placeholder="081234567890" required>
+            </div>
+
+            <button class="action-button primary big" id="buy-button" type="submit" disabled>
+                ⚡ Lanjut Bayar QRIS
+            </button>
+        </form>
+
+        <div class="assurance-note">
+            🔒 Pembayaran QRIS terverifikasi otomatis. Pastikan membayar tepat sesuai nominal unik yang tertera.
+        </div>
+    </section>
+</div>
+
+<!-- POPUP 1: HASIL CEK (member / voucher) -->
+<div class="modal-overlay" id="invoice-modal" role="dialog" aria-modal="true">
+    <section class="modal-box">
+        <button class="modal-close" data-close="invoice-modal" type="button" aria-label="Tutup">&times;</button>
+        <h2 id="inv-title">Cek Tagihan</h2>
+        <p class="modal-description" id="inv-desc">Berikut rincian Wi-Fi Anda.</p>
+
+        <div class="invoice" id="inv-member" data-kind="member" hidden>
+            <div class="invoice-heading">
+                <h3>RINCIAN TAGIHAN</h3>
+                <span class="invoice-badge" id="invoice-badge">MEMUAT</span>
+            </div>
+            <table>
+                <tbody>
+                    <tr><th scope="row">ID</th><td id="client-ip">-</td></tr>
+                    <tr><th scope="row">Nama</th><td id="queue-name">-</td></tr>
+                    <tr><th scope="row">No. WA</th><td id="client-wa">-</td></tr>
+                    <tr><th scope="row">Paket</th><td id="queue-price">-</td></tr>
+                    <tr class="total"><th scope="row">Tagihan</th><td id="queue-total">-</td></tr>
+                    <tr><th scope="row">Data Terpakai</th><td id="queue-data">-</td></tr>
+                    <tr><th scope="row">Jatuh Tempo</th><td id="due-date">-</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="invoice" id="inv-voucher" data-kind="voucher" hidden>
+            <div class="invoice-heading">
+                <h3>STATUS VOUCHER</h3>
+                <span class="invoice-badge" id="voucher-badge">MEMUAT</span>
+            </div>
+            <table>
+                <tbody>
+                    <tr><th scope="row">ID / Kode</th><td id="v-id">-</td></tr>
+                    <tr><th scope="row">Paket</th><td id="v-paket">-</td></tr>
+                    <tr><th scope="row">Status</th><td id="v-status">-</td></tr>
+                    <tr><th scope="row">Posisi</th><td id="v-posisi">-</td></tr>
+                    <tr><th scope="row">Aktif Sampai</th><td id="v-aktif">-</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div data-kind-show="member" hidden>
+            <button class="action-button pay" id="pay-button" type="button" style="margin-top:16px;">Bayar Tagihan</button>
+            <button class="action-button secondary" id="show-token-button" type="button" style="margin-top:10px;">Lihat Voucher Saya</button>
+            <button class="action-button secondary" id="invoice-topup-button" type="button" style="margin-top:10px;">Top Up Member</button>
+        </div>
+    </section>
+</div>
+
+<!-- POPUP 2: PILIH METODE -->
+<div class="modal-overlay" id="pay-modal" role="dialog" aria-modal="true">
+    <section class="modal-box">
+        <button class="modal-close" data-close="pay-modal" type="button" aria-label="Tutup">&times;</button>
+        <h2>Pilih Metode Pembayaran</h2>
+        <p class="modal-description" id="pay-desc">Silakan pilih metode pembayaran tagihan Anda.</p>
+        <div class="pay-list" id="pay-list"></div>
+        <div class="pay-detail" id="pay-detail"></div>
+    </section>
+</div>
+
+<!-- POPUP 3: QRIS DINAMIS -->
+<div class="modal-overlay" id="result-modal" role="dialog" aria-modal="true">
+    <section class="modal-box">
+        <button class="modal-close" data-close="result-modal" type="button" aria-label="Tutup">&times;</button>
+        <h2>Scan QRIS</h2>
+        <p class="modal-description"><b>Pastikan membayar tepat sesuai nominal yang tertera agar transaksi Anda terproses otomatis.</b></p>
+        <div class="invoice">
+            <table>
+                <tbody>
+                    <tr><th scope="row">ID / WA</th><td id="r-client">-</td></tr>
+                    <tr><th scope="row">Tagihan</th><td id="r-total" style="font-size:15px;color:#e11d48;font-weight:800;">-</td></tr>
+                    <tr><th scope="row">No. Order</th><td id="r-order">-</td></tr>
+                    <tr><th scope="row">Sisa Waktu</th><td id="r-countdown">-</td></tr>
+                    <tr><th scope="row">Status</th><td id="r-status">MENUNGGU PEMBAYARAN</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <div class="qr-center">
+            <div id="qr-holder"><span class="spinner"></span> Membuat QRIS…</div>
+            <div id="r-note" style="margin-top:10px;font-size:12px;color:#e11d48;font-weight:600;">
+                Voucher muncul otomatis begitu pembayaran terverifikasi.
+            </div>
+        </div>
+        <button class="action-button secondary" id="check-now" type="button" style="margin-top:14px;">Saya Sudah Bayar — Cek Sekarang</button>
+        <button class="action-button primary" id="retry-qr" type="button" style="margin-top:10px; display:none;">Buat QRIS Baru</button>
+    </section>
+</div>
+
+<!-- POPUP 4: VOUCHER HASIL -->
+<div class="modal-overlay" id="token-modal" role="dialog" aria-modal="true">
+    <section class="modal-box" style="text-align:center;">
+        <button class="modal-close" data-close="token-modal" type="button" aria-label="Tutup">&times;</button>
+        <div class="success-icon">🎉</div>
+        <h2 style="text-align:center;margin-right:0;" id="token-title">Pembayaran Berhasil</h2>
+        <p class="modal-description" style="text-align:center;" id="token-desc">Wi-Fi Anda sudah aktif kembali. Berikut voucher Anda:</p>
+        <div class="token-card">
+            <div class="token-label">KODE VOUCHER</div>
+            <div class="token-code" id="token-value">--------</div>
+            <div class="token-note" id="token-active"></div>
+        </div>
+        <button class="action-button primary" id="copy-token" type="button" style="margin-top:14px;">Salin Voucher</button>
+        <button class="action-button secondary" id="goto-login" type="button" style="margin-top:10px;">Buka Halaman Login WiFi</button>
+        <p class="footer-note">Gunakan kode di atas pada halaman login hotspot. Simpan kode ini baik-baik.</p>
+    </section>
+</div>
+
+<!-- POPUP 5: TOP UP VOUCHER (dari hasil cek member) -->
+<div class="modal-overlay" id="voucher-modal" role="dialog" aria-modal="true">
+    <section class="modal-box">
+        <button class="modal-close" data-close="voucher-modal" type="button" aria-label="Tutup">&times;</button>
+        <h2>Top Up Member</h2>
+        <p class="modal-description">Masukkan kode voucher untuk memperpanjang masa aktif Anda.</p>
+        <form id="voucher-form-modal" class="voucher-form">
+            <div class="field">
+                <label for="voucher-modal-input">Kode Voucher</label>
+                <input id="voucher-modal-input" name="voucher" type="text"
+                       placeholder="Masukkan kode voucher" autocomplete="off" required maxlength="64">
+            </div>
+            <button id="voucher-button-modal" type="submit" class="action-button primary">Top Up Sekarang</button>
+        </form>
+    </section>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" defer></script>
+<script src="assets/frontend/js/portal.js?v={{APP_VER}}" defer></script>
+</body>
+</html>

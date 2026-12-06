@@ -1,0 +1,1027 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f7fb">
+  <title>Status Koneksi - KWHotspot</title>
+
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      min-height: 100vh;
+      margin: 0;
+      padding: 24px 16px;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(circle at top left, #e8efff 0, transparent 38%), #f4f7fb;
+      color: #1f2937;
+      font-family: Arial, Helvetica, sans-serif;
+    }
+
+    .container {
+      position: relative;
+      isolation: isolate;
+      width: 100%;
+      max-width: 430px;
+      padding: 32px 26px;
+      overflow: hidden;
+      text-align: center;
+      background: #fff;
+      border: 1px solid #e8edf5;
+      border-radius: 20px;
+      box-shadow: 0 18px 50px rgba(31, 41, 55, .1);
+    }
+
+    .container::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: url("./rasi.webp") no-repeat center / 230px auto;
+      opacity: .07;
+      pointer-events: none;
+      z-index: -1;
+    }
+
+    .status-icon {
+      width: 72px;
+      height: 72px;
+      margin: 0 auto 20px;
+      display: grid;
+      place-items: center;
+      background: #fff0f0;
+      border-radius: 50%;
+      font-size: 34px;
+    }
+
+    .logo-text {
+      margin-bottom: 5px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 2rem;
+      font-weight: bold;
+    }
+
+    .wifi-icon svg {
+      width: 40px;
+      height: 40px;
+      margin-right: 8px;
+      fill: #dc3545;
+    }
+
+    .logo-kw { color: #e5484d; }
+    .logo-hotspot { color: #2463eb; }
+
+    .tagline {
+      margin: 0 0 24px;
+      color: #e5484d;
+      font-size: 13px;
+    }
+
+    .notice { margin-bottom: 22px; }
+
+    .notice h1 {
+      margin: 0 0 8px;
+      color: #d9363e;
+      font-size: 22px;
+    }
+
+    .notice p {
+      color: #697386;
+      font-size: 14px;
+      line-height: 1.6;
+    }
+
+    /* Tombol aksi ganda */
+    .action-buttons {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-top: 22px;
+    }
+
+    .action-button {
+      width: 100%;
+      padding: 13px 14px;
+      border: 0;
+      border-radius: 11px;
+      font-weight: 700;
+      font-size: 14px;
+      line-height: 1.4;
+      text-align: center;
+      cursor: pointer;
+      transition: background .2s, transform .2s, border-color .2s;
+    }
+
+    .action-button:hover {
+      transform: translateY(-1px);
+    }
+
+    .action-button.primary {
+      background: #2463eb;
+      color: #fff;
+    }
+
+    .action-button.primary:hover {
+      background: #174fc7;
+    }
+
+    .action-button.secondary {
+      background: #fff;
+      color: #2463eb;
+      border: 1.5px solid #2463eb;
+    }
+
+    .action-button.secondary:hover {
+      background: #f0f5ff;
+    }
+
+    .action-button:disabled {
+      opacity: .6;
+      cursor: wait;
+      transform: none;
+    }
+
+    .footer-note {
+      margin: 16px 0 0;
+      color: #929aaa;
+      font-size: 11px;
+    }
+
+    /* Popup / Modal */
+    .modal-overlay {
+      position: fixed;
+      z-index: 5000;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: rgba(15, 23, 42, .55);
+      backdrop-filter: blur(3px);
+    }
+
+    .modal-overlay.show {
+      display: flex;
+    }
+
+    .modal-box {
+      position: relative;
+      width: 100%;
+      max-width: 380px;
+      max-height: calc(100vh - 40px);
+      overflow-y: auto;
+      padding: 26px 22px 22px;
+      background: #fff;
+      border: 1px solid #e8edf5;
+      border-radius: 18px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, .22);
+      text-align: left;
+      animation: modal-in .2s ease-out;
+    }
+
+    @keyframes modal-in {
+      from {
+        opacity: 0;
+        transform: translateY(12px) scale(.98);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    .modal-close {
+      position: absolute;
+      top: 12px;
+      right: 14px;
+      width: 34px;
+      height: 34px;
+      border: 0;
+      border-radius: 50%;
+      background: #f1f4f9;
+      color: #475467;
+      font-size: 22px;
+      line-height: 1;
+      cursor: pointer;
+    }
+
+    .modal-close:hover {
+      background: #e5eaf2;
+    }
+
+    .modal-box h2 {
+      margin: 0 35px 7px 0;
+      color: #263247;
+      font-size: 20px;
+    }
+
+    .modal-description {
+      margin: 0 0 20px;
+      color: #697386;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    /* Rincian tagihan di dalam popup */
+    .invoice {
+      margin-top: 4px;
+      padding: 18px;
+      text-align: left;
+      background: #f8faff;
+      border: 1px solid #e6ebf3;
+      border-radius: 14px;
+    }
+
+    .invoice-heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 13px;
+      border-bottom: 1px dashed #d5dce8;
+    }
+
+    .invoice-heading h3 {
+      margin: 0;
+      color: #263247;
+      font-size: 14px;
+      letter-spacing: 1.5px;
+    }
+
+    .invoice-badge {
+      padding: 5px 9px;
+      color: #b4232c;
+      background: #fff0f0;
+      border-radius: 20px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    .invoice table {
+      width: 100%;
+      margin-top: 8px;
+      border-collapse: collapse;
+    }
+
+    .invoice th,
+    .invoice td {
+      padding: 11px 0;
+      border-bottom: 1px solid #e9edf4;
+      font-size: 13px;
+      overflow-wrap: anywhere;
+    }
+
+    .invoice th {
+      width: 40%;
+      color: #778195;
+      text-align: left;
+      font-weight: 500;
+    }
+
+    .invoice td {
+      color: #263247;
+      text-align: right;
+    }
+
+    .invoice .total th,
+    .invoice .total td {
+      padding-top: 15px;
+      border-bottom: 0;
+      color: #1d4ed8;
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    /* Container Tombol di Modal Tagihan */
+    .invoice-actions {
+      display: grid;
+      gap: 10px;
+      margin-top: 16px;
+    }
+
+    /* QRIS Styling */
+    .qris-amount {
+      text-align: center;
+      color: #1d4ed8;
+      font-size: 20px;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+
+    .qris-status {
+      text-align: center;
+      color: #475467;
+      font-size: 13px;
+      line-height: 1.5;
+      margin-top: 8px;
+    }
+
+    #qris-image {
+      width: 100%;
+      max-width: 250px;
+      margin: 12px auto;
+      display: block;
+      border-radius: 8px;
+    }
+
+    /* Form voucher */
+    #voucher-form label {
+      display: block;
+      margin-bottom: 7px;
+      color: #344054;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    #voucher-form input {
+      width: 100%;
+      padding: 13px 12px;
+      border: 1px solid #ccd4e0;
+      border-radius: 9px;
+      outline: none;
+      font-size: 16px;
+    }
+
+    #voucher-form input:focus {
+      border-color: #2463eb;
+      box-shadow: 0 0 0 3px rgba(36, 99, 235, .12);
+    }
+
+    #voucher-form button {
+      width: 100%;
+      display: block;
+      margin-top: 14px;
+      padding: 13px 16px;
+      border: 0;
+      border-radius: 11px;
+      background: #2463eb;
+      color: #fff;
+      font-weight: 700;
+      line-height: 1.5;
+      text-align: center;
+      cursor: pointer;
+      transition: background .2s, transform .2s;
+    }
+
+    #voucher-form button:hover {
+      background: #174fc7;
+      transform: translateY(-1px);
+    }
+
+    #voucher-form button:disabled {
+      opacity: .65;
+      cursor: wait;
+      transform: none;
+    }
+
+    /* Toast popup */
+    .popup {
+      position: fixed;
+      z-index: 9999;
+      top: 20px;
+      left: 50%;
+      width: min(420px, calc(100% - 32px));
+      padding: 16px 20px;
+      color: #fff;
+      border-radius: 12px;
+      box-shadow: 0 12px 35px rgba(0, 0, 0, .2);
+      font-size: 15px;
+      font-weight: 700;
+      text-align: center;
+      opacity: 0;
+      pointer-events: none;
+      transform: translate(-50%, -20px);
+      transition: opacity .25s ease, transform .25s ease;
+    }
+
+    .popup.show {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
+
+    .popup.success { background: #16803c; }
+    .popup.error { background: #d92d20; }
+
+    @media (max-width: 380px) {
+      .container { padding: 26px 18px; }
+      .invoice { padding: 15px; }
+      .action-buttons { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+
+<body>
+  <div id="popup" class="popup" role="alert" aria-live="assertive"></div>
+
+  <main class="container">
+    <div class="status-icon" id="main-status-icon" aria-hidden="true">🔒</div>
+
+    <div class="logo-text">
+      <span class="wifi-icon" aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+          <path d="M256 416a32 32 0 1 0 32 32 32 32 0 0 0-32-32Zm0-128a160 160 0 0 0-113.14 46.86l22.63 22.63a128 128 0 0 1 181 0l22.63-22.63A160 160 0 0 0 256 288Zm0-128a288 288 0 0 0-203.14 84.86l22.63 22.63a256 256 0 0 1 360.94 0l22.63-22.63A288 288 0 0 0 256 160Z"/>
+        </svg>
+      </span>
+      <span class="logo-kw">KWH</span><span class="logo-hotspot">otspot</span>
+    </div>
+
+    <p class="tagline">Internet untuk kebaikan</p>
+
+    <section class="notice">
+      <h1 id="status-title">Memuat Status...</h1>
+      <p id="status-desc">Silakan tunggu sebentar, sedang memeriksa status koneksi Anda.</p>
+    </section>
+
+    <div class="action-buttons">
+      <button class="action-button secondary" id="check-button" type="button">
+        Cek Tagihan
+      </button>
+      <button class="action-button primary" id="topup-button" type="button">
+        Top Up Voucher
+      </button>
+    </div>
+
+    <p class="footer-note">Terima kasih atas perhatian dan kerja samanya.</p>
+  </main>
+
+  <!-- POPUP 1: CEK TAGIHAN / INVOICE -->
+  <div
+    class="modal-overlay"
+    id="invoice-modal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="invoice-modal-title"
+  >
+    <section class="modal-box">
+      <button
+        class="modal-close"
+        data-close="invoice-modal"
+        type="button"
+        aria-label="Tutup"
+      >&times;</button>
+
+      <h2 id="invoice-modal-title">Cek Tagihan</h2>
+      <p class="modal-description">
+        Berikut rincian tagihan Wi-Fi Anda. Silakan bayar menggunakan QRIS atau masukkan kode voucher.
+      </p>
+
+      <div class="invoice" aria-labelledby="invoice-title">
+        <div class="invoice-heading">
+          <h3 id="invoice-title">RINCIAN TAGIHAN</h3>
+          <span class="invoice-badge" id="invoice-badge">BELUM DIBAYAR</span>
+        </div>
+
+        <table>
+          <tbody>
+            <tr>
+              <th scope="row">ID</th>
+              <td id="client-ip">Memuat...</td>
+            </tr>
+            <tr>
+              <th scope="row">Nama</th>
+              <td id="queue-name">Memuat...</td>
+            </tr>
+            <tr>
+              <th scope="row">No Wa</th>
+              <td id="nowa">Memuat...</td>
+            </tr>
+            <tr>
+              <th scope="row">Paket</th>
+              <td id="paket">Memuat...</td>
+            </tr>
+            <tr>
+              <th scope="row">Tunggakan</th>
+              <td id="tunggak">Memuat...</td>
+            </tr>				
+            <tr class="total">
+              <th scope="row">Tagihan</th>
+              <td id="queue-comment">Memuat...</td>
+            </tr>
+            <tr>
+              <th scope="row">Jatuh Tempo</th>
+              <td id="due-date">Memuat...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="invoice-actions">
+        <button class="action-button primary" id="invoice-qris-button" type="button">
+          Bayar dengan QRIS
+        </button>
+        <button class="action-button secondary" id="invoice-topup-button" type="button">
+          Top Up Voucher
+        </button>
+      </div>
+    </section>
+  </div>
+
+  <!-- POPUP 2: TOP UP VOUCHER -->
+  <div
+    class="modal-overlay"
+    id="voucher-modal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="voucher-modal-title"
+  >
+    <section class="modal-box">
+      <button
+        class="modal-close"
+        data-close="voucher-modal"
+        type="button"
+        aria-label="Tutup"
+      >&times;</button>
+
+      <h2 id="voucher-modal-title">Masukkan Kode Top Up</h2>
+      <p class="modal-description">
+        Masukkan kode untuk Top Up koneksi Wi-Fi.
+        Dapatkan kode dari admin atau reseller kami.
+      </p>
+
+      <form id="voucher-form">
+        <label for="voucher">Kode voucher</label>
+        <input
+          id="voucher"
+          name="voucher"
+          type="text"
+          placeholder="Masukkan kode voucher"
+          autocomplete="off"
+          required
+          maxlength="64"
+        >
+        <button id="voucher-button" type="submit">Top Up</button>
+      </form>
+    </section>
+  </div>
+
+  <!-- POPUP 3: PEMBAYARAN QRIS -->
+  <div
+    class="modal-overlay"
+    id="qris-modal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="qris-modal-title"
+  >
+    <section class="modal-box">
+      <button
+        class="modal-close"
+        data-close="qris-modal"
+        type="button"
+        aria-label="Tutup"
+      >&times;</button>
+
+      <h2 id="qris-modal-title">Pembayaran QRIS</h2>
+      <p class="modal-description" id="qris-info">Menyiapkan QRIS pembayaran...</p>
+      <p class="qris-amount" id="qris-amount"></p>
+      <img id="qris-image" alt="QRIS pembayaran" style="display:none">
+      <p class="qris-status" id="qris-status" aria-live="polite"></p>
+    </section>
+  </div>
+
+<script>
+  const API_URL = 'http://172.17.0.252:8008/shop/ppp.php';
+
+  let popupTimer;
+  let qrisTimer;
+  let currentClientData = null;
+
+  const invoiceModal = document.getElementById('invoice-modal');
+  const voucherModal = document.getElementById('voucher-modal');
+  const qrisModal = document.getElementById('qris-modal');
+  const voucherInput = document.getElementById('voucher');
+
+  function openModal(modal) {
+    modal.classList.add('show');
+    document.body.style.overflow = 'hidden';
+  }
+
+  function closeModal(modal) {
+    modal.classList.remove('show');
+
+    if (!document.querySelector('.modal-overlay.show')) {
+      document.body.style.overflow = '';
+    }
+  }
+
+  function closeAllModals() {
+    closeModal(invoiceModal);
+    closeModal(voucherModal);
+    closeModal(qrisModal);
+    clearInterval(qrisTimer);
+  }
+
+  document.getElementById('check-button').addEventListener('click', () => {
+    loadInfo();
+    openModal(invoiceModal);
+  });
+
+  document.getElementById('topup-button').addEventListener('click', () => {
+    openModal(voucherModal);
+    setTimeout(() => voucherInput.focus(), 100);
+  });
+
+  document.getElementById('invoice-topup-button').addEventListener('click', () => {
+    closeModal(invoiceModal);
+    openModal(voucherModal);
+    setTimeout(() => voucherInput.focus(), 100);
+  });
+
+  document.querySelectorAll('.modal-close').forEach(button => {
+    button.addEventListener('click', () => {
+      const target = document.getElementById(button.dataset.close);
+
+      if (target) {
+        closeModal(target);
+
+        if (target.id === 'qris-modal') {
+          clearInterval(qrisTimer);
+        }
+      }
+    });
+  });
+
+  [invoiceModal, voucherModal, qrisModal].forEach(modal => {
+    modal.addEventListener('click', event => {
+      if (event.target === modal) {
+        closeModal(modal);
+
+        if (modal.id === 'qris-modal') {
+          clearInterval(qrisTimer);
+        }
+      }
+    });
+  });
+
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      closeAllModals();
+    }
+  });
+
+  function showPopup(message, type = 'error') {
+    const popup = document.getElementById('popup');
+
+    clearTimeout(popupTimer);
+    popup.textContent = message;
+    popup.className = `popup ${type} show`;
+
+    popupTimer = setTimeout(() => {
+      popup.classList.remove('show');
+    }, 4000);
+  }
+
+  async function requestJson(url, options = {}) {
+    let response;
+
+    try {
+      response = await fetch(url, {
+        cache: 'no-store',
+        ...options
+      });
+    } catch {
+      throw new Error(
+        'Tidak dapat terhubung ke server. Periksa URL API, HTTPS, dan koneksi.'
+      );
+    }
+
+    const text = await response.text();
+    let data;
+
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error(`Respons server tidak valid (HTTP ${response.status}).`);
+    }
+
+    if (
+      !response.ok ||
+      data.error ||
+      data.ok === false ||
+      data.success === false
+    ) {
+      throw new Error(
+        data.message ||
+        data.error ||
+        `Permintaan gagal (HTTP ${response.status}).`
+      );
+    }
+
+    return data;
+  }
+
+  async function loadInfo() {
+    const ids = [
+      'client-ip',
+      'queue-name',
+      'queue-comment',
+      'nowa',
+      'paket',
+      'tunggak'
+    ];
+
+    const statusTitle = document.getElementById('status-title');
+    const statusDesc = document.getElementById('status-desc');
+    const statusIcon = document.getElementById('main-status-icon');
+    const invoiceBadge = document.getElementById('invoice-badge');
+
+    try {
+      const data = await requestJson(API_URL);
+      currentClientData = data;
+
+      document.getElementById('client-ip').textContent =
+        data.ip || data.ip_suffix || '-';
+
+      document.getElementById('queue-name').textContent =
+        data.queue_name || '-';
+
+      document.getElementById('nowa').textContent =
+        data.wa || '-';
+
+      const price = Number(data.price);
+
+      document.getElementById('paket').textContent =
+        data.price !== undefined &&
+        data.price !== null &&
+        data.price !== '' &&
+        Number.isFinite(price)
+          ? 'Rp ' + (price * 1000).toLocaleString('id-ID')
+          : '-';
+
+      const total = Number(data.total);
+      const denda = total - price;
+
+      document.getElementById('tunggak').textContent =
+        Number.isFinite(denda)
+          ? 'Rp ' + (denda * 1000).toLocaleString('id-ID')
+          : '-';
+
+      document.getElementById('queue-comment').textContent =
+        data.total !== undefined &&
+        data.total !== null &&
+        data.total !== '' &&
+        Number.isFinite(total)
+          ? 'Rp ' + (total * 1000).toLocaleString('id-ID')
+          : '-';
+
+      const serverStatus = String(data.status ?? '').toLowerCase();
+
+      // Badge LUNAS jika status dari server adalah "l".
+      if (serverStatus === 'l') {
+        invoiceBadge.textContent = 'LUNAS';
+        invoiceBadge.style.background = '#e6f4ea';
+        invoiceBadge.style.color = '#137333';
+
+        statusIcon.textContent = '✅';
+        statusTitle.textContent = 'Tagihan Lunas';
+        statusDesc.textContent = 'Pembayaran Anda sudah diterima.';
+      } else {
+        invoiceBadge.textContent = 'BELUM DIBAYAR';
+        invoiceBadge.style.background = '#fff0f0';
+        invoiceBadge.style.color = '#b4232c';
+
+        if (serverStatus === 'n') {
+          statusIcon.textContent = '🧾';
+          statusTitle.textContent = 'Cek Tagihan';
+          statusDesc.textContent =
+            'Silakan periksa rincian tagihan bulanan Anda atau lakukan pembayaran QRIS / Top Up.';
+        } else if (serverStatus === 'i') {
+          statusIcon.textContent = '⚠️';
+          statusTitle.textContent = 'Internet Dibatasi';
+          statusDesc.textContent =
+            'Koneksi internet Anda saat ini dibatasi. Segera lakukan pembayaran/Top Up.';
+        } else if (serverStatus === 'b') {
+          statusIcon.textContent = '🔒';
+          statusTitle.textContent = 'Tidak Ada Akses Internet';
+          statusDesc.textContent =
+            'Silakan lakukan Pembayaran QRIS atau Top Up untuk mengaktifkan kembali Wi-Fi.';
+        } else {
+          statusIcon.textContent = 'ℹ️';
+          statusTitle.textContent = 'Status Koneksi';
+          statusDesc.textContent =
+            'Silakan lakukan Top Up atau Cek Tagihan Anda.';
+        }
+      }
+    } catch (error) {
+      console.error('Gagal memuat informasi:', error);
+      currentClientData = null;
+
+      ids.forEach(id => {
+        document.getElementById(id).textContent = '-';
+      });
+
+      invoiceBadge.textContent = 'BELUM DIBAYAR';
+      invoiceBadge.style.background = '#fff0f0';
+      invoiceBadge.style.color = '#b4232c';
+
+      statusIcon.textContent = '⚠️';
+      statusTitle.textContent = 'Gagal Memuat Status';
+      statusDesc.textContent =
+        'Tidak dapat mengambil status dari server. Pastikan perangkat terhubung ke jaringan.';
+    }
+  }
+
+  async function startQrisPayment() {
+    if (!currentClientData) {
+      showPopup(
+        'Data tagihan belum dimuat. Silakan Cek Tagihan terlebih dahulu.',
+        'error'
+      );
+      return;
+    }
+
+    const clientId =
+      currentClientData.ip ||
+      currentClientData.ip_suffix ||
+      '';
+
+    const queueId = currentClientData.queue_id || '';
+
+    if (!clientId) {
+      showPopup('ID Klien / IP tidak ditemukan.', 'error');
+      return;
+    }
+
+    const info = document.getElementById('qris-info');
+    const image = document.getElementById('qris-image');
+    const status = document.getElementById('qris-status');
+    const amountEl = document.getElementById('qris-amount');
+
+    clearInterval(qrisTimer);
+    closeModal(invoiceModal);
+    openModal(qrisModal);
+
+    info.textContent = 'Membuat QRIS pembayaran...';
+    amountEl.textContent = '';
+    status.textContent = '';
+    image.style.display = 'none';
+    image.removeAttribute('src');
+
+    try {
+      const result = await requestJson(`${API_URL}?action=pay`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify({
+          queue_id: queueId,
+          id: clientId
+        })
+      });
+
+      if (!result.order_id && !result.qr_string && !result.qr_image) {
+        throw new Error(
+          result.message || 'Server tidak mengembalikan data order QRIS.'
+        );
+      }
+
+      const fallbackTotal = Number(currentClientData.total) * 1000;
+      const totalNum = Number(result.total ?? fallbackTotal);
+
+      amountEl.textContent = Number.isFinite(totalNum)
+        ? 'Rp ' + totalNum.toLocaleString('id-ID')
+        : '';
+
+      if (result.qr_image) {
+        image.src = result.qr_image;
+      } else if (result.qr_string) {
+        image.src =
+          'https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=' +
+          encodeURIComponent(result.qr_string);
+      } else {
+        throw new Error('Format QRIS dari server tidak valid.');
+      }
+
+      image.style.display = 'block';
+      info.textContent =
+        'Silakan pindai QRIS di atas menggunakan aplikasi e-wallet / m-banking Anda.';
+
+      if (result.order_id) {
+        checkPaymentStatus(result.order_id);
+      }
+    } catch (error) {
+      console.error('Gagal membuat QRIS:', error);
+      info.textContent =
+        error.message || 'Gagal menghasilkan QRIS pembayaran.';
+    }
+  }
+
+  document
+    .getElementById('invoice-qris-button')
+    .addEventListener('click', startQrisPayment);
+
+  function checkPaymentStatus(orderId) {
+    clearInterval(qrisTimer);
+
+    const statusEl = document.getElementById('qris-status');
+    statusEl.textContent = 'Menunggu pembayaran...';
+
+    qrisTimer = setInterval(async () => {
+      try {
+        const result = await requestJson(
+          `${API_URL}?action=status&order_id=${encodeURIComponent(orderId)}`
+        );
+
+        if (result.paid === true || result.status === 'paid') {
+          clearInterval(qrisTimer);
+
+          statusEl.textContent = result.voucher
+            ? `Pembayaran berhasil! Kode Voucher Anda: ${result.voucher}`
+            : 'Pembayaran berhasil! Koneksi Anda segera diaktifkan.';
+
+          showPopup('Pembayaran QRIS berhasil!', 'success');
+
+          const invoiceBadge = document.getElementById('invoice-badge');
+          invoiceBadge.textContent = 'LUNAS';
+          invoiceBadge.style.background = '#e6f4ea';
+          invoiceBadge.style.color = '#137333';
+
+          setTimeout(() => {
+            window.location.reload();
+          }, 3000);
+        } else if (
+          result.status === 'expired' ||
+          result.status === 'failed'
+        ) {
+          clearInterval(qrisTimer);
+          statusEl.textContent =
+            result.message || 'Pembayaran kedaluwarsa atau gagal.';
+        }
+      } catch (error) {
+        console.error('Gagal memeriksa status pembayaran:', error);
+      }
+    }, 4000);
+  }
+
+  document
+    .getElementById('voucher-form')
+    .addEventListener('submit', async event => {
+      event.preventDefault();
+
+      const button = document.getElementById('voucher-button');
+      const voucher = voucherInput.value.trim();
+
+      if (!voucher) {
+        showPopup('Masukkan kode voucher.', 'error');
+        voucherInput.focus();
+        return;
+      }
+
+      button.disabled = true;
+
+      try {
+        await requestJson(API_URL, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json'
+          },
+          body: JSON.stringify({ voucher })
+        });
+
+        showPopup('Voucher berhasil digunakan', 'success');
+        voucherInput.value = '';
+
+        setTimeout(() => {
+          window.location.href = 'https://www.youtube.com/';
+        }, 1500);
+      } catch (error) {
+        console.error('Gagal menggunakan voucher:', error);
+
+        let message = error.message || 'Voucher salah atau terjadi kesalahan.';
+
+        if (message === 'voucher_used') {
+          message = 'Voucher sudah dipakai.';
+        } else if (message === 'voucher_not_found') {
+          message = 'Voucher tidak ditemukan.';
+        } else if (message === 'queue_not_found') {
+          message = 'Queue klien tidak ditemukan.';
+        }
+
+        showPopup(message, 'error');
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+  function showDueDate() {
+    const today = new Date();
+    const dueDate = new Date(today.getFullYear(), today.getMonth(), 5);
+
+    document.getElementById('due-date').textContent =
+      dueDate.toLocaleDateString('id-ID', {
+        day: '2-digit',
+        month: 'long',
+        year: 'numeric'
+      });
+  }
+
+  showDueDate();
+  loadInfo();
+</script>
+
+</body>
+</html>

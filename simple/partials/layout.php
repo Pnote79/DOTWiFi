@@ -1,0 +1,159 @@
+<?php
+/**
+ * =========================================================
+ * Nama File : partials/layout.php
+ * Deskripsi : Kerangka HTML utama + sidebar (menggunakan aset
+ *             terpisah di assets/backend/css & assets/backend/js).
+ * =========================================================
+ */
+
+declare(strict_types=1);
+
+require_once __DIR__ . '/../includes/route_guard.php';
+require_once __DIR__ . '/../includes/routes.php';
+
+$baseUrl   = defined('BASE_URL') ? rtrim((string) BASE_URL, '/') : '';
+$rootUrl   = defined('ROOT_URL') ? rtrim((string) ROOT_URL, '/') : '';
+if (!isset($dn) || !isset($ns)) {
+    $dn = 'DOiT';
+    $ns = 'WiFi';
+    $dnsBrand = defined('HOTSPOT_DNS') ? trim((string) HOTSPOT_DNS) : '';
+    if ($dnsBrand !== '') {
+        if (str_contains($dnsBrand, '@')) {
+            [$dn, $ns] = array_map('trim', explode('@', $dnsBrand, 2));
+        } elseif (str_contains($dnsBrand, ' ')) {
+            [$dn, $ns] = array_map('trim', explode(' ', $dnsBrand, 2));
+        } elseif (str_contains($dnsBrand, '.')) {
+            [$dn, $ns] = array_map('trim', explode('.', $dnsBrand, 2));
+        } else {
+            $dn = $dnsBrand;
+            $ns = '';
+        }
+        if ($dn === '') {
+            $dn = 'DOiT';
+            $ns = 'WiFi';
+        }
+    }
+}
+$pageTitle = $pageTitle ?? 'Panel';
+$extraHead = $extraHead ?? '';
+$pageCss   = $pageCss ?? [];
+if (is_string($pageCss) && $pageCss !== '') {
+    $pageCss = [$pageCss];
+} elseif (!is_array($pageCss)) {
+    $pageCss = [];
+}
+$bodyClass = $bodyClass ?? '';
+$username  = strtoupper((string) ($_SESSION['username'] ?? 'ADMIN'));
+
+$backendCssUrl = backend_asset('css/panel.css');
+$backendJsUrl  = backend_asset('js/panel.js');
+?>
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title><?= htmlspecialchars($dn . '.' . $ns . ' - ' . $pageTitle, ENT_QUOTES, 'UTF-8') ?></title>
+    <link rel="icon" href="https://cdn-icons-png.flaticon.com/512/2171/2171148.png" type="image/png">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/css/bootstrap.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css">
+    <link rel="stylesheet" href="<?= htmlspecialchars($backendCssUrl, ENT_QUOTES, 'UTF-8') ?>">
+    <?php foreach ($pageCss as $cssRel): ?>
+    <link rel="stylesheet" href="<?= htmlspecialchars(backend_asset((string) $cssRel), ENT_QUOTES, 'UTF-8') ?>">
+    <?php endforeach; ?>
+    <?php if ($extraHead !== ''): ?>
+    <style>
+        <?= $extraHead ?>
+    </style>
+    <?php endif; ?>
+</head>
+<body class="<?= htmlspecialchars($bodyClass, ENT_QUOTES, 'UTF-8') ?>">
+
+<button id="sidebarToggle" title="Menu">☰</button>
+
+<div id="sidebar-wrapper">
+    <div class="sidebar-header">
+        <div class="text-center p-4">
+            <svg xmlns="http://www.w3.org/2000/svg" width="35" height="35" fill="#1abc9c" viewBox="0 0 16 16">
+                <path d="M5.525 3.025a3.5 3.5 0 0 1 4.95 0 .5.5 0 1 0 .707-.707 4.5 4.5 0 0 0-6.364 0 .5.5 0 0 0 .707.707Z"/>
+                <path d="M8 7a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z"/>
+                <path d="M0 13a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H1a1 1 0 0 1-1-1v-2Z"/>
+            </svg>
+            <div class="mt-2 h5">
+                <span style="font-weight:bold; color:#e74c3c;"><?= htmlspecialchars($dn, ENT_QUOTES, 'UTF-8') ?></span><span style="font-weight:bold; color:#f1c40f;"><?= htmlspecialchars($ns, ENT_QUOTES, 'UTF-8') ?></span>
+            </div>
+            <small id="timeDiv" class="d-block text-muted" style="font-size:10px"></small>
+        </div>
+    </div>
+
+    <div class="sidebar-nav-container">
+        <ul class="nav flex-column">
+            <li class="nav-item">
+                <a class="nav-link" href="<?= URL_HOME ?>">🏠 Dashboard</a>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link" href="#incomeSub" data-toggle="collapse">🎟️ Pendapatan <span class="float-right small">▾</span></a>
+                <div class="collapse" id="incomeSub">
+                    <a class="nav-link" href="<?= URL_INCOME_DASHBOARD ?>">Laporan Income</a>
+                    <a class="nav-link" href="<?= URL_INCOME_LIST ?>">Tagihan Bulanan</a>
+                </div>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link" href="#hotspotSub" data-toggle="collapse">📡 Hotspot <span class="float-right small">▾</span></a>
+                <div class="collapse" id="hotspotSub">
+                    <a class="nav-link" href="<?= URL_HOTSPOT_ACTIVE ?>">User Aktif</a>
+                    <a class="nav-link" href="<?= URL_HOTSPOT_PROFILE ?>">Profil Paket</a>
+                    <a class="nav-link" href="<?= URL_HOTSPOT_USER ?>">Hotspot User</a>
+                    <a class="nav-link" href="<?= URL_HOTSPOT_HOST ?>">Hotspot Host</a>
+                    <a class="nav-link" href="<?= URL_HOTSPOT_BINDING ?>">IP Binding</a>
+                    <a class="nav-link" href="<?= URL_VOUCHER_GENERATE ?>">📜 Generate Voucher</a>
+                </div>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link" href="#clientSub" data-toggle="collapse">👤 Client <span class="float-right small">▾</span></a>
+                <div class="collapse" id="clientSub">
+                    <a class="nav-link" href="<?= URL_PPPOE ?>">PPPoE Secrets</a>
+                    <a class="nav-link" href="<?= URL_STATIC_AP ?>">Static / AP</a>
+                    <a class="nav-link" href="<?= URL_ACS ?>">ACS Management</a>
+                </div>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link" href="#paymentSub" data-toggle="collapse">📜 Payment <span class="float-right small">▾</span></a>
+                <div class="collapse" id="paymentSub">
+                    <a class="nav-link" href="<?= URL_ORDER ?>">Order</a>
+                    <a class="nav-link" href="<?= URL_GATEWAY ?>">Payment Gateway</a>
+                    <a class="nav-link" href="<?= URL_QRIS_TOOL ?>">📷 QRIS Converter</a>
+                </div>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link" href="<?= URL_SELLER ?>">📋 Seller</a>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link" href="<?= URL_SETTINGS ?>">⚙️ Settings</a>
+            </li>
+        </ul>
+    </div>
+
+    <div class="sidebar-footer">
+        <ul class="nav flex-column mb-2">
+            <li class="nav-item">
+                <a class="nav-link px-0" href="<?= URL_ABOUT ?>">🚀 DOiTWiFi</a>
+            </li>
+        </ul>
+        <div class="mb-3 px-1">
+            <small class="text-muted d-block" style="font-size: 11px;">LOGGED IN AS:</small>
+            <strong style="color:#1abc9c; font-size: 14px;"><?= htmlspecialchars($username, ENT_QUOTES, 'UTF-8') ?></strong>
+        </div>
+        <button onclick="logOut()" class="btn btn-block btn-outline-warning btn-sm" style="border-radius: 8px;">
+            🚪 Logout
+        </button>
+    </div>
+</div>
+
+<div id="main-content">
+<script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<script>window.DOIT_LOGOUT_URL = <?= json_encode(URL_LOGOUT) ?>;</script>
+<script src="<?= htmlspecialchars($backendJsUrl, ENT_QUOTES, 'UTF-8') ?>" defer></script>

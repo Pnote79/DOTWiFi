@@ -1,0 +1,34 @@
+# ==========================================================================
+# simple/.htaccess — Routing URL Bersih & Blokir Akses Manual .php Internal
+# ==========================================================================
+
+Options -Indexes -MultiViews
+
+<IfModule mod_php.c>
+    php_flag display_errors Off
+</IfModule>
+<IfModule mod_php7.c>
+    php_flag display_errors Off
+</IfModule>
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # 1. Blokir total akses manual browser ke path internal (404 Not Found)
+    RewriteCond %{THE_REQUEST} \s/+[^\s]*/(?:app|includes|partials|data|auth|views|sections|actions)/ [NC,OR]
+    RewriteCond %{THE_REQUEST} \s/+[^\s]*/api/[^\s]+\.php [NC,OR]
+    RewriteCond %{THE_REQUEST} \s/+[^\s]*/assets/(?:json|class|page|post|admin)/ [NC]
+    RewriteRule ^ - [R=404,L]
+
+    # 2. Arahkan akses lama login.php -> login (URL bersih)
+    RewriteCond %{THE_REQUEST} \s/+[^\s]*/login\.php(?:\?|\s) [NC]
+    RewriteRule ^login\.php$ login [R=301,L,QSA]
+
+    # 3. Izinkan file statis (CSS/JS/gambar) di folder assets tetap terbaca langsung
+    RewriteCond %{REQUEST_FILENAME} -f
+    RewriteRule \.(?:css|js|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|otf|map)$ - [L,NC]
+
+    # 4. Arahkan semua route bersih (/simple/login, /simple/seller, /simple/admin/...) ke index.php
+    RewriteRule ^index\.php$ - [L]
+    RewriteRule ^ index.php [QSA,L]
+</IfModule>

@@ -1,0 +1,20 @@
+# Database SQLite (dibuat otomatis melalui Wizard Install saat pertama kali jalan)
+storage/*.sqlite
+storage/*.sqlite3
+storage/*.sqlite-shm
+storage/*.sqlite-wal
+storage/*.db
+storage/*.db-shm
+storage/*.db-wal
+storage/*.json
+db/*.sqlite
+db/*.sqlite3
+db/*.db
+
+# File sensitif, log & backup
+.env
+*.log
+*.bak
+*.old
+.DS_Store
+Thumbs.db

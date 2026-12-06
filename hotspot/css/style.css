@@ -1,0 +1,405 @@
+/* ============================================================
+ * KWHotspot Template Stylesheet
+ * ============================================================ */
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+body {
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    background-color: #f0f2f5;
+    color: #333;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    padding: 10px;
+}
+
+.container {
+    width: 100%;
+    max-width: 480px;
+    background: #ffffff;
+    border-radius: 12px;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+/* --- Header --- */
+.main-header {
+    background: #ffffff;
+    text-align: center;
+    padding: 15px 0;
+    position: relative;
+}
+
+.top-border {
+    height: 5px;
+    background: linear-gradient(90deg, #004E7D, #0088cc);
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+}
+
+.header-logo {
+    max-height: 55px;
+    width: auto;
+}
+
+.brTop {
+    height: 1px;
+    background: #eaeaea;
+    margin: 0 15px;
+}
+
+/* --- Widget Sholat / Info Teks --- */
+.widget-sholat {
+    background: #f8f9fa;
+    padding: 10px 15px;
+    border-bottom: 1px solid #eee;
+}
+
+.widget-sholat-container {
+    font-size: 13px;
+    text-align: center;
+    color: #555;
+    line-height: 1.4;
+}
+
+.Info-puasa {
+    font-style: italic;
+    color: #004E7D;
+    font-weight: 500;
+}
+
+/* --- Accordion --- */
+.accordions {
+    margin-top: 5px;
+}
+.accordion-title {
+    cursor: pointer;
+    font-weight: bold;
+}
+.accordion-content {
+    display: none;
+    margin-top: 5px;
+}
+
+/* --- Main Login Area --- */
+main {
+    padding: 20px;
+}
+
+.login-container {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 20px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.02);
+}
+
+.Info-atas {
+    text-align: center;
+    font-weight: 600;
+    color: #004E7D;
+    margin-bottom: 15px;
+    font-size: 15px;
+}
+
+.login-form {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.login-left {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.login-left label {
+    position: absolute;
+    left: 12px;
+    font-size: 18px;
+    color: #777;
+    z-index: 2;
+}
+
+.login-left input[type="text"],
+.login-left input[type="password"] {
+    width: 100%;
+    padding: 12px 12px 12px 42px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    font-size: 15px;
+    outline: none;
+    transition: border-color 0.2s;
+    background: #fafafa;
+}
+
+.login-left input:focus {
+    border-color: #004E7D;
+    background: #fff;
+}
+
+.login-right button {
+    width: 100%;
+    background: #004E7D;
+    border: none;
+    border-radius: 8px;
+    padding: 12px;
+    font-weight: bold;
+    cursor: pointer;
+    font-size: 15px;
+    transition: background 0.2s;
+}
+
+.login-right button:hover {
+    background: #003859;
+}
+
+/* --- Info Bawah & Tombol Beli --- */
+.btn-buy {
+    display: block;
+    width: 100%;
+    background: #10b981;
+    color: #fff;
+    text-align: center;
+    padding: 12px 0;
+    margin: 12px 0;
+    border-radius: 8px;
+    font-weight: bold;
+    text-decoration: none;
+    border: none;
+    cursor: pointer;
+    font-size: 14px;
+    box-shadow: 0 2px 6px rgba(16, 185, 129, 0.3);
+    transition: background 0.2s;
+}
+
+.btn-buy:hover {
+    background: #059669;
+}
+
+.Info-bawah {
+    margin-top: 15px;
+    font-size: 12px;
+    text-align: center;
+    color: #64748b;
+    line-height: 1.5;
+}
+
+.Info-bawah a {
+    color: #004E7D;
+    text-decoration: none;
+    font-weight: 600;
+}
+
+.Info-bawah a:hover {
+    text-decoration: underline;
+}
+
+.Info-bawah h3 {
+    font-size: 11px;
+    color: #475569;
+    margin: 8px 0;
+}
+
+/* --- Paket Voucher List --- */
+.box {
+    margin-top: 15px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 15px;
+}
+
+.paket-voucher .btn {
+    display: block;
+    text-align: center;
+    padding: 10px;
+    border-radius: 6px;
+    text-decoration: none;
+    font-weight: bold;
+    margin-bottom: 12px;
+    font-size: 13px;
+}
+
+.birumuda {
+    background: #e0f2fe;
+    color: #0369a1;
+    border: 1px solid #bae6fd;
+}
+
+.stats {
+    display: flex;
+    justify-content: space-between;
+    background: #fff;
+    padding: 8px 12px;
+    margin-bottom: 6px;
+    border-radius: 6px;
+    font-size: 12px;
+    border: 1px solid #f1f5f9;
+}
+
+.stats strong {
+    color: #004E7D;
+}
+
+/* --- Error Box --- */
+.infoError {
+    margin-top: 10px;
+    padding: 10px;
+    background: #fee2e2;
+    color: #991b1b;
+    border: 1px solid #fca5a5;
+    border-radius: 6px;
+    font-size: 13px;
+    text-align: center;
+}
+
+/* --- Footer --- */
+footer {
+    text-align: center;
+    padding: 15px;
+    font-size: 11px;
+    color: #94a3b8;
+    background: #fff;
+    border-top: 1px solid #f1f5f9;
+}
+
+footer a {
+    color: #64748b;
+    text-decoration: none;
+}
+
+/* ============================================================
+ * Modal Pembelian Voucher QRIS Styles
+ * ============================================================ */
+.modal-overlay {
+    display: none;
+    position: fixed;
+    top: 0; 
+    left: 0; 
+    width: 100%; 
+    height: 100%;
+    background: rgba(0, 0, 0, 0.6);
+    z-index: 9999;
+    align-items: center;
+    justify-content: center;
+    padding: 15px;
+}
+
+.modal-overlay.active {
+    display: flex;
+}
+
+.modal-box {
+    background: #fff;
+    width: 100%;
+    max-width: 400px;
+    padding: 20px;
+    border-radius: 12px;
+    box-shadow: 0 10px 25px rgba(0,0,0,0.2);
+    position: relative;
+    color: #333;
+    max-height: 90vh;
+    overflow-y: auto;
+    animation: modalIn 0.25s ease-out;
+}
+
+@keyframes modalIn {
+    from { transform: translateY(20px); opacity: 0; }
+    to { transform: translateY(0); opacity: 1; }
+}
+
+.modal-close {
+    position: absolute;
+    top: 12px; 
+    right: 15px;
+    font-size: 22px;
+    cursor: pointer;
+    border: none; 
+    background: none; 
+    font-weight: bold;
+    color: #94a3b8;
+}
+
+.modal-close:hover {
+    color: #333;
+}
+
+.form-group {
+    margin-bottom: 12px;
+    text-align: left;
+}
+
+.form-group label {
+    display: block; 
+    font-size: 12px; 
+    font-weight: 600; 
+    margin-bottom: 5px;
+    color: #475569;
+}
+
+.form-group input, 
+.form-group select {
+    width: 100%; 
+    padding: 10px; 
+    border: 1px solid #cbd5e1; 
+    border-radius: 6px; 
+    box-sizing: border-box;
+    font-size: 14px;
+    outline: none;
+    background: #fafafa;
+}
+
+.form-group input:focus, 
+.form-group select:focus {
+    border-color: #004E7D;
+    background: #fff;
+}
+
+.qris-container {
+    text-align: center; 
+    display: none; 
+    margin-top: 15px;
+}
+
+.qris-container img {
+    max-width: 200px; 
+    height: auto; 
+    border: 1px solid #e2e8f0; 
+    padding: 8px; 
+    border-radius: 8px;
+    background: #fff;
+    margin: 10px auto;
+}
+
+.voucher-result {
+    background: #f0fdf4; 
+    border: 1px dashed #16a34a; 
+    padding: 12px;
+    border-radius: 8px; 
+    margin-top: 12px; 
+    font-weight: bold; 
+    text-align: center;
+    color: #166534;
+}
+
+.status-badge {
+    display: inline-block; 
+    padding: 5px 12px; 
+    font-size: 12px; 
+    border-radius: 20px; 
+    background: #fef3c7; 
+    color: #d97706;
+    font-weight: 600;
+}
