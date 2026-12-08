@@ -48,6 +48,14 @@ $username  = strtoupper((string) ($_SESSION['username'] ?? 'ADMIN'));
 
 $backendCssUrl = backend_asset('css/panel.css');
 $backendJsUrl  = backend_asset('js/panel.js');
+
+$sidebarAgendaOpen = 0;
+try {
+    require_once dirname(__DIR__, 2) . '/db/agenda.php';
+    $sidebarAgendaOpen = (int) (agendaSummaryCounts()['open_total'] ?? 0);
+} catch (Throwable) {
+    $sidebarAgendaOpen = 0;
+}
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -91,6 +99,14 @@ $backendJsUrl  = backend_asset('js/panel.js');
         <ul class="nav flex-column">
             <li class="nav-item">
                 <a class="nav-link" href="<?= URL_HOME ?>">🏠 Dashboard</a>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link d-flex align-items-center justify-content-between" href="<?= URL_AGENDA ?>">
+                    <span>📋 Agenda PSB &amp; Trouble</span>
+                    <?php if ($sidebarAgendaOpen > 0): ?>
+                        <span class="badge badge-danger badge-pill"><?= $sidebarAgendaOpen ?></span>
+                    <?php endif; ?>
+                </a>
             </li>
             <li class="nav-item">
                 <a class="nav-link" href="#incomeSub" data-toggle="collapse">🎟️ Pendapatan <span class="float-right small">▾</span></a>

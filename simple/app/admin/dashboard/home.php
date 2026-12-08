@@ -16,6 +16,7 @@ ini_set('display_errors', '0');
 
 require_once __DIR__ . '/../../../includes/helpers.php';
 require_once __DIR__ . '/../../../includes/connect.php';
+require_once __DIR__ . '/../../../../db/agenda.php';
 
 session_ensure();
 
@@ -23,6 +24,20 @@ session_ensure();
 if (!isset($_SESSION['username']) || ($_SESSION['role'] ?? '') !== 'admin') {
     header('Location: ' . URL_LOGIN);
     exit;
+}
+
+if (empty($_SESSION['agenda_csrf'])) {
+    $_SESSION['agenda_csrf'] = bin2hex(random_bytes(24));
+}
+$agendaCsrf = (string) $_SESSION['agenda_csrf'];
+
+$agendaSummary = ['psb_open' => 0, 'trouble_open' => 0, 'psb_baru' => 0, 'trouble_baru' => 0, 'open_total' => 0];
+$agendaActiveList = [];
+try {
+    $agendaSummary    = agendaSummaryCounts();
+    $agendaActiveList = agendaListTickets(['status' => 'aktif', 'limit' => 8]);
+} catch (Throwable) {
+    // Abaikan jika SQLite belum siap
 }
 
 $baseUrl   = defined('BASE_URL') ? rtrim(BASE_URL, '/') : '';
@@ -85,6 +100,107 @@ include __DIR__ . '/../../../partials/layout.php';
             <div class="label">Uptime Router</div>
             <div class="value" id="kpi-uptime">-</div>
             <div class="sub" id="kpi-identity">MikroTik</div>
+        </div>
+    </section>
+
+    <!-- AGENDA PSB & TROUBLE / GANGGUAN -->
+    <section class="panel" style="margin-bottom: 16px;">
+        <div class="panel-head" style="flex-wrap:wrap; gap:10px;">
+            <span>📋 Agenda PSB &amp; Trouble / Gangguan</span>
+            <div class="d-flex align-items-center flex-wrap" style="gap:8px;">
+                <a href="<?= htmlspecialchars(URL_AGENDA . '?type=psb&status=aktif') ?>" class="badge badge-success" style="padding:6px 10px;font-size:12px;">
+                    🏠 PSB Aktif: <?= (int) $agendaSummary['psb_open'] ?>
+                </a>
+                <a href="<?= htmlspecialchars(URL_AGENDA . '?type=trouble&status=aktif') ?>" class="badge badge-danger" style="padding:6px 10px;font-size:12px;">
+                    🛠️ Trouble Aktif: <?= (int) $agendaSummary['trouble_open'] ?>
+                </a>
+                <a href="<?= htmlspecialchars(URL_AGENDA) ?>" class="btn-dash" style="text-decoration:none;">Kelola Agenda →</a>
+            </div>
+        </div>
+        <div class="panel-body" style="padding: 0;">
+            <?php if ($agendaActiveList === []): ?>
+                <div class="text-center muted py-3" style="font-size:13px;">
+                    Tidak ada antrean PSB atau laporan gangguan yang belum selesai.
+                    <a href="<?= htmlspecialchars(URL_AGENDA) ?>" class="ml-1 font-weight-bold">+ Tambah Agenda</a>
+                </div>
+            <?php else: ?>
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover mb-0" style="font-size:13px;">
+                        <thead>
+                            <tr>
+                                <th class="pl-3">Jenis / Tiket</th>
+                                <th>Pelanggan</th>
+                                <th>Paket / Keluhan</th>
+                                <th>Jadwal</th>
+                                <th>Status</th>
+                                <th class="text-right pr-3">Aksi Cepat</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                        <?php foreach ($agendaActiveList as $ag):
+                            $isPsb  = ($ag['type'] ?? '') === 'psb';
+                            $agSt   = (string) ($ag['status'] ?? 'baru');
+                            $agWa   = agendaNormalizePhone((string) ($ag['phone'] ?? ''));
+                            $agHref = $agWa !== '' ? ('https://wa.me/' . $agWa) : '';
+                        ?>
+                            <tr>
+                                <td class="pl-3 text-nowrap">
+                                    <span class="badge <?= $isPsb ? 'badge-success' : 'badge-danger' ?>"><?= $isPsb ? '🏠 PSB' : '🛠️ TROUBLE' ?></span>
+                                    <div class="small text-monospace muted"><?= htmlspecialchars((string) $ag['ticket_no'], ENT_QUOTES, 'UTF-8') ?></div>
+                                </td>
+                                <td>
+                                    <strong><?= htmlspecialchars((string) $ag['customer_name'], ENT_QUOTES, 'UTF-8') ?></strong>
+                                    <div class="small muted"><?= htmlspecialchars((string) ($ag['address'] ?: $ag['phone']), ENT_QUOTES, 'UTF-8') ?></div>
+                                </td>
+                                <td style="max-width:260px;">
+                                    <?php if ($isPsb && trim((string) $ag['package_name']) !== ''): ?>
+                                        <strong class="text-success"><?= htmlspecialchars((string) $ag['package_name'], ENT_QUOTES, 'UTF-8') ?></strong>
+                                        <?php if ((int) $ag['package_amount'] > 0): ?>
+                                            <span class="small muted">(Rp <?= number_format((int) $ag['package_amount'], 0, ',', '.') ?>)</span>
+                                        <?php endif; ?>
+                                    <?php endif; ?>
+                                    <?php if (trim((string) $ag['description']) !== ''): ?>
+                                        <div class="small"><?= htmlspecialchars(mb_substr((string) $ag['description'], 0, 90), ENT_QUOTES, 'UTF-8') ?></div>
+                                    <?php endif; ?>
+                                </td>
+                                <td class="small text-nowrap">
+                                    <?= htmlspecialchars((string) ($ag['schedule_date'] ?: substr((string) $ag['created_at'], 0, 10)), ENT_QUOTES, 'UTF-8') ?>
+                                    <?php if (trim((string) $ag['technician']) !== ''): ?>
+                                        <div class="muted">👷 <?= htmlspecialchars((string) $ag['technician'], ENT_QUOTES, 'UTF-8') ?></div>
+                                    <?php endif; ?>
+                                </td>
+                                <td>
+                                    <span class="badge <?= $agSt === 'proses' ? 'badge-primary' : 'badge-warning' ?>"><?= strtoupper(htmlspecialchars($agSt, ENT_QUOTES, 'UTF-8')) ?></span>
+                                </td>
+                                <td class="text-right pr-3 text-nowrap">
+                                    <?php if ($agSt === 'baru'): ?>
+                                        <form method="post" action="<?= htmlspecialchars(URL_AGENDA) ?>" class="d-inline">
+                                            <input type="hidden" name="csrf" value="<?= htmlspecialchars($agendaCsrf, ENT_QUOTES, 'UTF-8') ?>">
+                                            <input type="hidden" name="action" value="set_status">
+                                            <input type="hidden" name="return_to" value="home">
+                                            <input type="hidden" name="id" value="<?= (int) $ag['id'] ?>">
+                                            <input type="hidden" name="status" value="proses">
+                                            <button type="submit" class="btn btn-outline-primary btn-sm py-0 px-2">▶ Proses</button>
+                                        </form>
+                                    <?php endif; ?>
+                                    <form method="post" action="<?= htmlspecialchars(URL_AGENDA) ?>" class="d-inline">
+                                        <input type="hidden" name="csrf" value="<?= htmlspecialchars($agendaCsrf, ENT_QUOTES, 'UTF-8') ?>">
+                                        <input type="hidden" name="action" value="set_status">
+                                        <input type="hidden" name="return_to" value="home">
+                                        <input type="hidden" name="id" value="<?= (int) $ag['id'] ?>">
+                                        <input type="hidden" name="status" value="selesai">
+                                        <button type="submit" class="btn btn-outline-success btn-sm py-0 px-2">✅ Selesai</button>
+                                    </form>
+                                    <?php if ($agHref !== ''): ?>
+                                        <a href="<?= htmlspecialchars($agHref, ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener" class="btn btn-success btn-sm py-0 px-2">💬 WA</a>
+                                    <?php endif; ?>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
         </div>
     </section>
 

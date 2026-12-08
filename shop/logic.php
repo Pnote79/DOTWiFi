@@ -937,6 +937,111 @@ function handleConfig(): void
     jsonResponse(buildClientAppConfig('Tagihan/index.php'));
 }
 
+function handleTicket(): void
+{
+    if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST') {
+        jsonResponse(['ok' => false, 'message' => 'Gunakan metode POST.'], 405);
+    }
+
+    try {
+        require_once __DIR__ . '/../db/agenda.php';
+
+        $raw = file_get_contents('php://input') ?: '';
+        $input = json_decode($raw, true);
+        if (!is_array($input)) {
+            $input = $_POST;
+        }
+
+        $type = strtolower(trim((string) ($input['type'] ?? 'psb')));
+        if (!in_array($type, ['psb', 'trouble'], true)) {
+            $type = 'psb';
+        }
+
+        $name    = trim((string) ($input['nama'] ?? $input['customer_name'] ?? ''));
+        $waRaw   = trim((string) ($input['wa'] ?? $input['phone'] ?? ''));
+        $waDigit = preg_replace('/\D+/', '', $waRaw) ?? '';
+        $address = trim((string) ($input['alamat'] ?? $input['address'] ?? ''));
+        $pkgName = trim((string) ($input['paket_nama'] ?? $input['package_name'] ?? ''));
+        $pkgAmt  = max(0, (int) ($input['paket_harga'] ?? $input['package_amount'] ?? 0));
+        $desc    = trim((string) ($input['catatan'] ?? $input['keluhan'] ?? $input['description'] ?? ''));
+        $source  = trim((string) ($input['source'] ?? 'isolir')) ?: 'isolir';
+
+        if ($name === '' || strlen($waDigit) < 8) {
+            jsonResponse([
+                'ok' => false,
+                'message' => 'Nama dan No. WhatsApp wajib diisi dengan benar.',
+            ], 400);
+        }
+        if ($type === 'psb' && $address === '') {
+            jsonResponse([
+                'ok' => false,
+                'message' => 'Alamat pemasangan wajib diisi.',
+            ], 400);
+        }
+        if ($type === 'trouble' && $desc === '') {
+            jsonResponse([
+                'ok' => false,
+                'message' => 'Keterangan gangguan wajib diisi.',
+            ], 400);
+        }
+
+        $ticket = agendaCreateTicket([
+            'type'           => $type,
+            'customer_name'  => $name,
+            'phone'          => $waRaw,
+            'address'        => $address,
+            'package_name'   => $pkgName,
+            'package_amount' => $pkgAmt,
+            'description'    => $desc,
+            'source'         => $source,
+        ]);
+
+        // Kirim notifikasi Telegram ke Admin jika aktif
+        if (function_exists('shopTgSend')) {
+            $esc = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
+            if ($type === 'psb') {
+                $pkgInfo = $pkgName !== ''
+                    ? $pkgName . ($pkgAmt > 0 ? ' (Rp ' . number_format($pkgAmt, 0, ',', '.') . '/bln)' : '')
+                    : '-';
+                $tgText = "🏠 <b>ORDER PASANG BARU (PSB)</b>\n"
+                    . "━━━━━━━━━━━━━━━━━━━━\n"
+                    . '🎫 Tiket: <code>' . $esc($ticket['ticket_no']) . "</code>\n"
+                    . '📦 Paket: <b>' . $esc($pkgInfo) . "</b>\n"
+                    . '👤 Nama: <b>' . $esc($name) . "</b>\n"
+                    . '📱 WA: <code>' . $esc($waRaw) . "</code>\n"
+                    . '📍 Alamat: ' . $esc($address) . "\n"
+                    . ($desc !== '' ? '📝 Catatan: ' . $esc($desc) . "\n" : '')
+                    . '🕒 Waktu: <code>' . date('Y-m-d H:i') . ' WIB</code>';
+            } else {
+                $tgText = "🛠️ <b>LAPORAN GANGGUAN / TROUBLE</b>\n"
+                    . "━━━━━━━━━━━━━━━━━━━━\n"
+                    . '🎫 Tiket: <code>' . $esc($ticket['ticket_no']) . "</code>\n"
+                    . '👤 Pelanggan: <b>' . $esc($name) . "</b>\n"
+                    . '📱 WA: <code>' . $esc($waRaw) . "</code>\n"
+                    . ($address !== '' ? '📍 Alamat/ID: ' . $esc($address) . "\n" : '')
+                    . '⚠️ Keluhan: ' . $esc($desc) . "\n"
+                    . '🕒 Waktu: <code>' . date('Y-m-d H:i') . ' WIB</code>';
+            }
+            @shopTgSend($tgText);
+        }
+
+        jsonResponse([
+            'ok'        => true,
+            'ticket_no' => $ticket['ticket_no'],
+            'type'      => $ticket['type'],
+            'message'   => $type === 'psb'
+                ? 'Order pasang baru berhasil dicatat ke agenda admin.'
+                : 'Laporan gangguan berhasil dicatat ke agenda teknisi.',
+        ]);
+    } catch (Throwable $e) {
+        error_log('ticket create error: ' . $e->getMessage());
+        jsonResponse([
+            'ok' => false,
+            'message' => 'Gagal mencatat tiket ke server.',
+        ], 500);
+    }
+}
+
 function routeAjax(): bool
 {
     switch ((string) ($_GET['action'] ?? '')) {
@@ -957,6 +1062,9 @@ function routeAjax(): bool
             return true;
         case 'refresh':
             handleRefresh();
+            return true;
+        case 'ticket':
+            handleTicket();
             return true;
     }
 

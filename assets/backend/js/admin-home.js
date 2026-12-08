@@ -211,7 +211,7 @@
     function updateQuickStats() {
         if (inFlight.quick) return;
         inFlight.quick = true;
-        $.getJSON(SESSIONS_URL, { type: 'quick' })
+        $.getJSON(SESSIONS_URL, { type: 'quick', _t: Date.now() })
             .done(d => {
                 setConn(true);
                 $('#h-active').text(d.userActive || 0);

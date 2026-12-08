@@ -53,6 +53,10 @@ try {
             handleRefresh();
             break;
 
+        case 'ticket':
+            handleTicket();
+            break;
+
         default:
             jsonResponse(['ok' => false, 'message' => 'Endpoint action tidak valid.'], 400);
     }

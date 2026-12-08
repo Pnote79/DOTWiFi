@@ -43,6 +43,7 @@ if (!function_exists('panelRoutes')) {
 
             /* Admin Dashboard */
             'admin'          => ['file' => 'app/admin/dashboard/home.php',  'auth' => 'admin'],
+            'admin/agenda'   => ['file' => 'app/admin/agenda/index.php',    'auth' => 'admin'],
             'admin/settings' => ['file' => 'app/admin/dashboard/index.php', 'auth' => 'admin'],
             'admin/about'    => ['file' => 'app/admin/dashboard/about.php', 'auth' => 'admin'],
 
@@ -89,6 +90,7 @@ if (!defined('URL_AUTH'))   define('URL_AUTH',   BASE_URL . '/do-login');
 if (!defined('URL_LOGOUT')) define('URL_LOGOUT', BASE_URL . '/logout');
 
 if (!defined('URL_HOME'))     define('URL_HOME',     BASE_URL . '/admin');
+if (!defined('URL_AGENDA'))   define('URL_AGENDA',   BASE_URL . '/admin/agenda');
 if (!defined('URL_SETTINGS')) define('URL_SETTINGS', BASE_URL . '/admin/settings');
 if (!defined('URL_ABOUT'))    define('URL_ABOUT',    BASE_URL . '/admin/about');
 

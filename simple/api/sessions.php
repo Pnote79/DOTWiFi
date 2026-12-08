@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 ini_set('display_errors', '0');
 error_reporting(E_ALL);
+date_default_timezone_set('Asia/Jakarta');
 
 require_once __DIR__ . '/../includes/helpers.php';
 require_once __DIR__ . '/../includes/connect.php';
@@ -18,6 +19,8 @@ require_once __DIR__ . '/../includes/routeros_api.class.php';
 
 session_ensure();
 header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+header('Pragma: no-cache');
 
 /* ---------- GUARD ---------- */
 if (!isset($_SESSION['username']) || ($_SESSION['role'] ?? '') !== 'admin') {
@@ -150,38 +153,111 @@ function getAllInterfaces(): array
     ], fetchRouter('/interface/print'));
 }
 
+function normalizeIncomeDate(string $value): ?string
+{
+    $value = trim($value);
+    if (preg_match('/^(\d{4}-\d{2}-\d{2})/', $value, $m)) {
+        $dt = DateTime::createFromFormat('!Y-m-d', $m[1]);
+        if ($dt && $dt->format('Y-m-d') === $m[1]) {
+            return $m[1];
+        }
+    }
+    if (preg_match('/^([A-Za-z]{3})\/(\d{1,2})\/(\d{4})/', $value, $m)) {
+        $dt = DateTime::createFromFormat('!M/d/Y', ucfirst(strtolower($m[1])) . '/' . $m[2] . '/' . $m[3]);
+        if ($dt) {
+            return $dt->format('Y-m-d');
+        }
+    }
+    return null;
+}
+
 function getIncomeSummary(): array
 {
-    $sumMonth = 0;
-    $sumDaily = 0;
+    $sumMonth    = 0;
+    $sumDaily    = 0;
+    $monthPrefix = date('Y-m');
+    $todayStr    = date('Y-m-d');
 
-    $orderDbPath = __DIR__ . '/../../storage/order.sqlite';
-    if (is_file($orderDbPath) && filesize($orderDbPath) > 0) {
-        try {
-            $pdo = new PDO('sqlite:' . $orderDbPath, null, null, [
-                PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
-                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-            ]);
-            $monthPrefix = date('Y-m') . '%';
-            $dayPrefix   = date('Y-m-d') . '%';
+    // 1. Sumber utama: /system/script di MikroTik (sama persis dengan Laporan Income: Voucher Mikhmon + Bulanan DoITWifi)
+    try {
+        $scripts = getRouter()->comm('/system/script/print', [
+            '.proplist' => 'name,comment',
+        ]);
+        if (is_array($scripts)) {
+            foreach ($scripts as $item) {
+                $name    = trim((string) ($item['name'] ?? ''));
+                $comment = strtolower(trim((string) ($item['comment'] ?? '')));
+                if ($name === '') {
+                    continue;
+                }
 
-            $stMonth = $pdo->prepare(
-                "SELECT COALESCE(SUM(CASE WHEN paid_amount > 0 THEN paid_amount ELSE total END), 0)
-                 FROM orders
-                 WHERE status = 'paid' AND COALESCE(paid_at, created_at) LIKE :m"
-            );
-            $stMonth->execute([':m' => $monthPrefix]);
-            $sumMonth = (int) $stMonth->fetchColumn();
+                $date   = null;
+                $amount = 0;
 
-            $stDay = $pdo->prepare(
-                "SELECT COALESCE(SUM(CASE WHEN paid_amount > 0 THEN paid_amount ELSE total END), 0)
-                 FROM orders
-                 WHERE status = 'paid' AND COALESCE(paid_at, created_at) LIKE :d"
-            );
-            $stDay->execute([':d' => $dayPrefix]);
-            $sumDaily = (int) $stDay->fetchColumn();
-        } catch (Throwable $e) {
-            error_log('sessions income sqlite: ' . $e->getMessage());
+                if (str_contains($name, '-|-') || str_contains($comment, 'mikhmon')) {
+                    $parts = explode('-|-', $name);
+                    if (count($parts) < 4) {
+                        continue;
+                    }
+                    $date      = normalizeIncomeDate((string) $parts[0]);
+                    $priceText = preg_replace('/[^\d]/', '', trim((string) ($parts[3] ?? ''))) ?? '';
+                    $amount    = $priceText !== '' ? (int) $priceText : 0;
+                } elseif (str_contains($comment, 'doitwifi')) {
+                    $parts = explode('|', $name);
+                    if (count($parts) < 4) {
+                        continue;
+                    }
+                    $priceText = preg_replace('/[^\d]/', '', (string) $parts[2]) ?? '';
+                    $date      = normalizeIncomeDate((string) end($parts));
+                    $amount    = $priceText !== '' ? (int) $priceText : 0;
+                } else {
+                    continue;
+                }
+
+                if ($date === null || $amount <= 0) {
+                    continue;
+                }
+
+                if (str_starts_with($date, $monthPrefix)) {
+                    $sumMonth += $amount;
+                }
+                if ($date === $todayStr) {
+                    $sumDaily += $amount;
+                }
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('sessions income mikrotik: ' . $e->getMessage());
+    }
+
+    // 2. Fallback: baca storage/order.sqlite jika belum ada pencatatan script di MikroTik
+    if ($sumMonth === 0 && $sumDaily === 0) {
+        $orderDbPath = __DIR__ . '/../../storage/order.sqlite';
+        if (is_file($orderDbPath) && filesize($orderDbPath) > 0) {
+            try {
+                $pdo = new PDO('sqlite:' . $orderDbPath, null, null, [
+                    PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
+                    PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+                ]);
+
+                $stMonth = $pdo->prepare(
+                    "SELECT COALESCE(SUM(CASE WHEN paid_amount > 0 THEN paid_amount ELSE total END), 0)
+                     FROM orders
+                     WHERE status = 'paid' AND COALESCE(paid_at, created_at) LIKE :m"
+                );
+                $stMonth->execute([':m' => $monthPrefix . '%']);
+                $sumMonth = (int) $stMonth->fetchColumn();
+
+                $stDay = $pdo->prepare(
+                    "SELECT COALESCE(SUM(CASE WHEN paid_amount > 0 THEN paid_amount ELSE total END), 0)
+                     FROM orders
+                     WHERE status = 'paid' AND COALESCE(paid_at, created_at) LIKE :d"
+                );
+                $stDay->execute([':d' => $todayStr . '%']);
+                $sumDaily = (int) $stDay->fetchColumn();
+            } catch (Throwable $e) {
+                error_log('sessions income sqlite: ' . $e->getMessage());
+            }
         }
     }
 

@@ -338,6 +338,27 @@ function instBuildDatabases(array $form): array
             )
         ");
 
+        $appPdo->exec("
+            CREATE TABLE IF NOT EXISTS agenda_tickets (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                ticket_no      TEXT NOT NULL UNIQUE,
+                type           TEXT NOT NULL CHECK (type IN ('psb','trouble')),
+                customer_name  TEXT NOT NULL,
+                phone          TEXT NOT NULL DEFAULT '',
+                address        TEXT NOT NULL DEFAULT '',
+                package_name   TEXT NOT NULL DEFAULT '',
+                package_amount INTEGER NOT NULL DEFAULT 0,
+                description    TEXT NOT NULL DEFAULT '',
+                status         TEXT NOT NULL DEFAULT 'baru' CHECK (status IN ('baru','proses','selesai','batal')),
+                schedule_date  TEXT NOT NULL DEFAULT '',
+                technician     TEXT NOT NULL DEFAULT '',
+                source         TEXT NOT NULL DEFAULT 'portal',
+                created_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        ");
+        $appPdo->exec('CREATE INDEX IF NOT EXISTS idx_agenda_type_status ON agenda_tickets(type, status, created_at DESC)');
+
         // 1a. Akun Admin utama
         $adminUser = trim((string) ($form['admin_user'] ?? 'root')) ?: 'root';
         $adminPass = (string) ($form['admin_pass'] ?? '');

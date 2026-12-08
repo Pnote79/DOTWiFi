@@ -304,6 +304,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 $today         = date('Y-m-d');
+                $nextDueDate   = date('Y-m-d', strtotime('+30 days'));
                 $scriptName    = 'PPPoE|' . $queueName . '|' . $amount . '|' . $today;
                 $scriptComment = 'DoITWifi source=paid jam paid own=' . $today;
 
@@ -336,6 +337,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 $commentFields = array_map('trim', explode('|', $comment));
                 if (count($commentFields) >= 4) {
+                    $commentFields[1] = (string) $parsed['field1'];
+                    $commentFields[2] = $nextDueDate;
                     $commentFields[3] = 'l';
                     $resSet = $routerApi->comm('/queue/simple/set', [
                         '.id'     => (string) $queue['.id'],
@@ -345,9 +348,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 $successMessage = sprintf(
-                    'Pembayaran %s (Rp %s) berhasil dicatat. Isolir dihapus: %d.',
+                    'Pembayaran %s (Rp %s) berhasil dicatat. Jatuh tempo baru: %s. Isolir dihapus: %d.',
                     $queueName,
                     number_format($amount, 0, ',', '.'),
+                    $nextDueDate,
                     $removedCount
                 );
             } elseif ($action === 'add_customer' || $action === 'edit_customer') {
