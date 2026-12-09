@@ -156,7 +156,10 @@ try {
                 <a class="nav-link" href="<?= URL_SETTINGS ?>">⚙️ Settings</a>
             </li>
             <li class="nav-item">
-                <a class="nav-link" href="<?= URL_UPDATE ?>">🔄 Update GitHub</a>
+                <a class="nav-link d-flex align-items-center justify-content-between" href="<?= URL_UPDATE ?>">
+                    <span>🔄 Update GitHub</span>
+                    <span id="sidebar-update-badge" class="badge badge-warning badge-pill" style="display:none;font-size:10px;">NEW</span>
+                </a>
             </li>
         </ul>
     </div>
@@ -181,5 +184,8 @@ try {
 <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/js/bootstrap.bundle.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-<script>window.DOIT_LOGOUT_URL = <?= json_encode(URL_LOGOUT) ?>;</script>
+<script>
+window.DOIT_LOGOUT_URL = <?= json_encode(URL_LOGOUT) ?>;
+window.DOIT_UPDATE_URL = <?= json_encode(URL_UPDATE) ?>;
+</script>
 <script src="<?= htmlspecialchars($backendJsUrl, ENT_QUOTES, 'UTF-8') ?>" defer></script>

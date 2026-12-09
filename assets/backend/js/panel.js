@@ -35,6 +35,73 @@
             updateClock();
             w.setInterval(updateClock, 15000);
         }
+
+        // Auto-check pembaruan GitHub di latar belakang (cache 30 menit, non-blocking)
+        if (w.DOIT_UPDATE_URL) {
+            var badgeEl = d.getElementById('sidebar-update-badge');
+            var onUpdatePage = (w.location.pathname || '').indexOf('/admin/update') !== -1;
+
+            var showUpdateToast = function (info) {
+                if (onUpdatePage || !info || !info.has_update) return;
+                var dismissKey = 'doit_upd_dismiss_' + (info.latest_short || '1');
+                try {
+                    if (w.sessionStorage && w.sessionStorage.getItem(dismissKey) === '1') return;
+                } catch (e) {}
+
+                var old = d.getElementById('doit-upd-toast');
+                if (old) old.remove();
+
+                var box = d.createElement('div');
+                box.id = 'doit-upd-toast';
+                box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:9990;max-width:340px;width:calc(100% - 32px);background:linear-gradient(135deg,#0f172a,#1e3a8a);color:#fff;border-radius:14px;padding:13px 15px;box-shadow:0 16px 36px rgba(15,23,42,.38);border:1px solid rgba(147,197,253,.35);font-family:system-ui,-apple-system,sans-serif;';
+
+                var safeSha = String(info.latest_short || '').replace(/[<>&"]/g, '');
+                var safeMsg = String(info.latest_msg || 'Pembaruan sistem terbaru siap dipasang.').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+                box.innerHTML =
+                    '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">' +
+                        '<div>' +
+                            '<div style="font-size:12.5px;font-weight:800;letter-spacing:.2px;">🔔 Pembaruan Tersedia' + (safeSha ? ' (' + safeSha + ')' : '') + '</div>' +
+                            '<div style="font-size:11.5px;color:#dbeafe;margin-top:3px;line-height:1.4;">' + safeMsg + '</div>' +
+                        '</div>' +
+                        '<button type="button" id="doit-upd-close" style="border:0;background:rgba(255,255,255,.15);color:#fff;width:24px;height:24px;border-radius:7px;cursor:pointer;font-weight:800;line-height:1;">×</button>' +
+                    '</div>' +
+                    '<div style="display:flex;gap:7px;margin-top:10px;">' +
+                        '<a href="' + w.DOIT_UPDATE_URL + '" style="flex:1;text-align:center;background:#ffffff;color:#0f172a;text-decoration:none;font-size:12px;font-weight:800;padding:7px 10px;border-radius:8px;">🚀 Lihat &amp; Update</a>' +
+                    '</div>';
+
+                d.body.appendChild(box);
+                var closeBtn = d.getElementById('doit-upd-close');
+                if (closeBtn) {
+                    closeBtn.addEventListener('click', function () {
+                        box.remove();
+                        try {
+                            if (w.sessionStorage) w.sessionStorage.setItem(dismissKey, '1');
+                        } catch (e) {}
+                    });
+                }
+            };
+
+            w.setTimeout(function () {
+                w.fetch(w.DOIT_UPDATE_URL + '?ajax=auto_check', { cache: 'no-store' })
+                    .then(function (r) { return r.json(); })
+                    .then(function (res) {
+                        if (!res || !res.ok) return;
+                        if (badgeEl) {
+                            if (res.has_update) {
+                                badgeEl.textContent = 'NEW';
+                                badgeEl.style.display = 'inline-block';
+                            } else {
+                                badgeEl.style.display = 'none';
+                            }
+                        }
+                        if (res.has_update) {
+                            showUpdateToast(res);
+                        }
+                    })
+                    .catch(function () {});
+            }, 900);
+        }
     });
 
     w.logOut = function () {

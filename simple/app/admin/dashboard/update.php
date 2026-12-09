@@ -1,7 +1,7 @@
 <?php
 /**
  * ==========================================================================
- * update.php — Sistem Update Otomatis dari GitHub (Diff File, Backup & Rollback)
+ * update.php — Pembaruan Sistem Otomatis dari GitHub (Gaya App Pro + Auto-Check)
  * Path       : simple/app/admin/dashboard/update.php (Route: /simple/admin/update)
  * Default    : https://github.com/Pnote79/DOTWiFi.git
  * ==========================================================================
@@ -35,13 +35,14 @@ if (empty($_SESSION['gh_upd_csrf'])) {
 }
 $csrfToken = (string) $_SESSION['gh_upd_csrf'];
 
-const GH_DEFAULT_REPO = 'https://github.com/Pnote79/DOTWiFi.git';
+const GH_DEFAULT_REPO      = 'https://github.com/Pnote79/DOTWiFi.git';
+const GH_AUTO_CHECK_TTL    = 1800; // 30 menit agar ringan & hemat kuota GitHub API
 
 $projectRoot = realpath(dirname(__DIR__, 4)) ?: dirname(__DIR__, 4);
 $backupBase  = $projectRoot . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'backups';
 
 /* ==========================================================================
- * HELPER KONFIGURASI & KEAMANAN FILE
+ * HELPER KONFIGURASI, FILTER FILE & KEAMANAN
  * ========================================================================== */
 function updEsc(mixed $v): string
 {
@@ -81,19 +82,25 @@ function updSettingsSchema(PDO $pdo): array
 function updLoadConfig(): array
 {
     $cfg = [
-        'gh_repo_url'       => GH_DEFAULT_REPO,
-        'gh_branch'         => '',
-        'gh_token'          => '',
-        'gh_last_sha'       => '',
-        'gh_last_msg'       => '',
-        'gh_last_updated'   => '',
-        'gh_last_file_cnt'  => '0',
+        'gh_repo_url'      => GH_DEFAULT_REPO,
+        'gh_branch'        => '',
+        'gh_token'         => '',
+        'gh_last_sha'      => '',
+        'gh_last_msg'      => '',
+        'gh_last_updated'  => '',
+        'gh_last_file_cnt' => '0',
+        'gh_auto_ts'       => '0',
+        'gh_auto_cnt'      => '0',
+        'gh_auto_sha'      => '',
+        'gh_auto_msg'      => '',
+        'gh_auto_date'     => '',
+        'gh_auto_branch'   => '',
     ];
     try {
-        $pdo = db();
-        $sch = updSettingsSchema($pdo);
-        $kC  = '"' . $sch['k'] . '"';
-        $vC  = '"' . $sch['v'] . '"';
+        $pdo  = db();
+        $sch  = updSettingsSchema($pdo);
+        $kC   = '"' . $sch['k'] . '"';
+        $vC   = '"' . $sch['v'] . '"';
         $rows = $pdo->query("SELECT {$kC} AS k, {$vC} AS v FROM app_settings WHERE {$kC} LIKE 'gh_%'")->fetchAll(PDO::FETCH_ASSOC);
         foreach ($rows as $r) {
             $k = (string) ($r['k'] ?? '');
@@ -134,11 +141,6 @@ function updSaveConfig(array $pairs): void
     }
 }
 
-/**
- * Ekstrak owner & repo dari URL GitHub (https://github.com/Pnote79/DOTWiFi.git).
- *
- * @return array{owner:string, repo:string}
- */
 function updParseGitHubRepo(string $url): array
 {
     $url = trim($url);
@@ -151,9 +153,6 @@ function updParseGitHubRepo(string $url): array
     throw new InvalidArgumentException('URL repository GitHub tidak valid. Contoh: https://github.com/Pnote79/DOTWiFi.git');
 }
 
-/**
- * Normalisasi & validasi path relatif terhadap root proyek (anti path traversal).
- */
 function updCleanRelPath(string $rel): ?string
 {
     $rel = str_replace('\\', '/', trim($rel));
@@ -171,7 +170,7 @@ function updCleanRelPath(string $rel): ?string
 }
 
 /**
- * Daftar file/folder yang DILINDUNGI agar database, konfigurasi lokal, & backup tidak pernah tertimpa.
+ * File sensitif lokal yang DILINDUNGI (tidak pernah ditimpa saat update).
  */
 function updIsProtectedPath(string $relPath): bool
 {
@@ -186,15 +185,83 @@ function updIsProtectedPath(string $relPath): bool
     ) {
         return true;
     }
-    if (preg_match('/\.(sqlite|sqlite3|db|db-wal|db-shm|log|bak)$/i', $low)) {
+    if (preg_match('/\.(sqlite|sqlite3|db|db-wal|db-shm|log|bak|old|orig)$/i', $low)) {
         return true;
     }
     return false;
 }
 
 /**
- * Hitung Git Blob SHA-1 lokal (membandingkan raw dan LF-normalized agar CRLF/LF Windows-Linux tidak false positive).
+ * File non-esensial / dokumentasi / developer yang DISEMBUNYIKAN seperti App Pro
+ * agar tampilan update tetap bersih dan tidak menampilkan file internal/dev.
  */
+function updIsHiddenRepoPath(string $relPath): bool
+{
+    $low  = strtolower($relPath);
+    $base = basename($low);
+    $segs = explode('/', $low);
+
+    // Sembunyikan dotfile & dotfolder (.github, .vscode, .gitignore, .DS_Store, dll) KECUALI .htaccess
+    foreach ($segs as $seg) {
+        if (str_starts_with($seg, '.') && $seg !== '.htaccess') {
+            return true;
+        }
+    }
+
+    // Folder dokumentasi / test / screenshot / dev
+    $hiddenDirs = ['docs', 'doc', 'tests', 'test', 'screenshots', 'screenshot', 'examples', 'example', 'node_modules'];
+    if (in_array($segs[0], $hiddenDirs, true)) {
+        return true;
+    }
+
+    // File dokumentasi & dev config
+    $hiddenFiles = [
+        'readme', 'readme.md', 'changelog', 'changelog.md', 'license', 'license.md', 'license.txt',
+        'copying', 'composer.json', 'composer.lock', 'package.json', 'package-lock.json',
+        'phpunit.xml', 'phpunit.xml.dist', 'dockerfile', 'docker-compose.yml', 'docker-compose.yaml',
+        'makefile', 'thumbs.db', 'desktop.ini',
+    ];
+    if (in_array($base, $hiddenFiles, true)) {
+        return true;
+    }
+
+    if (preg_match('/\.(md|markdown|txt|example|sample|yml|yaml|sql|sh|bat|ps1|map)$/i', $base)) {
+        return true;
+    }
+
+    return false;
+}
+
+function updModuleCategory(string $relPath): string
+{
+    $low = strtolower($relPath);
+    if (str_starts_with($low, 'simple/app/teknisi/') || str_starts_with($low, 'simple/app/admin/map/') || str_starts_with($low, 'simple/app/admin/teknisi/') || str_contains($low, 'netmap')) {
+        return '🗺️ Teknisi & Peta ODP';
+    }
+    if (str_starts_with($low, 'simple/app/seller/') || str_contains($low, 'seller-dashboard')) {
+        return '🛒 App Seller';
+    }
+    if (str_starts_with($low, 'simple/app/admin/income/') || str_contains($low, 'invoice')) {
+        return '🧾 Invoice, Kwitansi & Income';
+    }
+    if (str_starts_with($low, 'simple/app/admin/')) {
+        return '⚙️ Panel Admin';
+    }
+    if (str_starts_with($low, 'tagihan/') || str_starts_with($low, 'views/') || $low === 'index.html' || $low === 'error.html' || $low === 'index.php') {
+        return '🌐 Portal Tagihan & Isolir';
+    }
+    if (str_starts_with($low, 'shop/') || $low === 'hotspot.php') {
+        return '💳 Payment QRIS & API';
+    }
+    if (str_starts_with($low, 'assets/')) {
+        return '🎨 Tampilan & Aset';
+    }
+    if (str_starts_with($low, 'db/') || str_starts_with($low, 'config/') || str_starts_with($low, 'simple/includes/') || str_starts_with($low, 'simple/partials/')) {
+        return '🧩 Sistem Core & Database';
+    }
+    return '📦 Modul Lainnya';
+}
+
 function updLocalMatchesGitSha(string $absPath, string $gitSha): bool
 {
     if (!is_file($absPath)) {
@@ -218,16 +285,9 @@ function updLocalMatchesGitSha(string $absPath, string $gitSha): bool
     return false;
 }
 
-/**
- * HTTP GET ke GitHub API / Raw file menggunakan cURL (fallback stream context).
- *
- * @return array{code:int, body:string, error:string}
- */
 function updHttpGet(string $url, string $token = '', bool $isJsonApi = true, int $timeout = 30): array
 {
-    $headers = [
-        'User-Agent: DOiTWiFi-Updater/1.0',
-    ];
+    $headers = ['User-Agent: DOiTWiFi-Updater/2.0'];
     if ($isJsonApi) {
         $headers[] = 'Accept: application/vnd.github+json';
         $headers[] = 'X-GitHub-Api-Version: 2022-11-28';
@@ -242,7 +302,7 @@ function updHttpGet(string $url, string $token = '', bool $isJsonApi = true, int
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_FOLLOWLOCATION => true,
             CURLOPT_MAXREDIRS      => 5,
-            CURLOPT_CONNECTTIMEOUT => 12,
+            CURLOPT_CONNECTTIMEOUT => 10,
             CURLOPT_TIMEOUT        => $timeout,
             CURLOPT_HTTPHEADER     => $headers,
             CURLOPT_SSL_VERIFYPEER => true,
@@ -271,14 +331,14 @@ function updHttpGet(string $url, string $token = '', bool $isJsonApi = true, int
         $code = (int) $m[1];
     }
     if ($body === false) {
-        return ['code' => 0, 'body' => '', 'error' => 'Tidak dapat membuka koneksi HTTPS ke GitHub (aktifkan ekstensi php-curl atau allow_url_fopen).'];
+        return ['code' => 0, 'body' => '', 'error' => 'Tidak dapat membuka koneksi HTTPS ke GitHub.'];
     }
     return ['code' => $code, 'body' => (string) $body, 'error' => ''];
 }
 
 function updGhJson(string $url, string $token = ''): array
 {
-    $res = updHttpGet($url, $token, true, 25);
+    $res = updHttpGet($url, $token, true, 22);
     if ($res['code'] === 0) {
         throw new RuntimeException($res['error'] ?: 'Koneksi ke GitHub gagal.');
     }
@@ -286,10 +346,10 @@ function updGhJson(string $url, string $token = ''): array
     if ($res['code'] >= 400 || !is_array($data)) {
         $msg = is_array($data) ? (string) ($data['message'] ?? '') : '';
         if ($res['code'] === 404) {
-            throw new RuntimeException('Repository atau branch tidak ditemukan di GitHub (404). Jika repository bersifat Private, masukkan GitHub Token (PAT).');
+            throw new RuntimeException('Repository atau branch tidak ditemukan di GitHub (404). Jika Private, masukkan GitHub Token (PAT).');
         }
         if ($res['code'] === 403 && str_contains(strtolower($msg), 'rate limit')) {
-            throw new RuntimeException('Batas request GitHub API (rate limit) tercapai. Masukkan GitHub Token (PAT) gratis agar limit naik menjadi 5.000/jam.');
+            throw new RuntimeException('Batas request GitHub API tercapai. Masukkan GitHub Token (PAT) di Pengaturan Repository agar lancar.');
         }
         throw new RuntimeException('GitHub API error (' . $res['code'] . '): ' . ($msg !== '' ? $msg : 'Respons tidak valid.'));
     }
@@ -309,14 +369,12 @@ function updCheckGitHub(array $cfg, string $projectRoot): array
     $repo   = $parsed['repo'];
     $token  = (string) ($cfg['gh_token'] ?? '');
 
-    // 1. Metadata repo + default branch
     $repoMeta = updGhJson("https://api.github.com/repos/{$owner}/{$repo}", $token);
     $branch   = trim((string) ($cfg['gh_branch'] ?? ''));
     if ($branch === '') {
         $branch = (string) ($repoMeta['default_branch'] ?? 'main');
     }
 
-    // 2. Commit terbaru & daftar 5 commit terakhir
     $commits = updGhJson("https://api.github.com/repos/{$owner}/{$repo}/commits?sha=" . rawurlencode($branch) . '&per_page=5', $token);
     if (empty($commits) || !isset($commits[0]['sha'])) {
         throw new RuntimeException("Branch \"{$branch}\" belum memiliki commit.");
@@ -336,13 +394,13 @@ function updCheckGitHub(array $cfg, string $projectRoot): array
         ];
     }
 
-    // 3. Ambil seluruh daftar file & Git Blob SHA-1 dari GitHub Tree API
     $treeRes = updGhJson("https://api.github.com/repos/{$owner}/{$repo}/git/trees/" . rawurlencode($treeSha) . '?recursive=1', $token);
     $tree    = is_array($treeRes['tree'] ?? null) ? $treeRes['tree'] : [];
 
-    $changed   = [];
-    $protected = [];
-    $sameCount = 0;
+    $changed    = [];
+    $modulesMap = [];
+    $hiddenCnt  = 0;
+    $sameCount  = 0;
 
     foreach ($tree as $item) {
         if (($item['type'] ?? '') !== 'blob') {
@@ -352,8 +410,8 @@ function updCheckGitHub(array $cfg, string $projectRoot): array
         if ($rel === null) {
             continue;
         }
-        if (updIsProtectedPath($rel)) {
-            $protected[] = $rel;
+        if (updIsProtectedPath($rel) || updIsHiddenRepoPath($rel)) {
+            $hiddenCnt++;
             continue;
         }
         $gitSha  = (string) ($item['sha'] ?? '');
@@ -361,18 +419,24 @@ function updCheckGitHub(array $cfg, string $projectRoot): array
         $absPath = $projectRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $rel);
 
         if (!is_file($absPath)) {
+            $cat = updModuleCategory($rel);
+            $modulesMap[$cat] = ($modulesMap[$cat] ?? 0) + 1;
             $changed[] = [
-                'path'   => $rel,
-                'status' => 'new',
-                'size'   => $size,
-                'sha'    => $gitSha,
+                'path'     => $rel,
+                'status'   => 'new',
+                'size'     => $size,
+                'sha'      => $gitSha,
+                'category' => $cat,
             ];
         } elseif (!updLocalMatchesGitSha($absPath, $gitSha)) {
+            $cat = updModuleCategory($rel);
+            $modulesMap[$cat] = ($modulesMap[$cat] ?? 0) + 1;
             $changed[] = [
-                'path'   => $rel,
-                'status' => 'modified',
-                'size'   => $size,
-                'sha'    => $gitSha,
+                'path'     => $rel,
+                'status'   => 'modified',
+                'size'     => $size,
+                'sha'      => $gitSha,
+                'category' => $cat,
             ];
         } else {
             $sameCount++;
@@ -380,6 +444,30 @@ function updCheckGitHub(array $cfg, string $projectRoot): array
     }
 
     usort($changed, static fn(array $a, array $b): int => strcmp($a['path'], $b['path']));
+    arsort($modulesMap);
+
+    $modules = [];
+    foreach ($modulesMap as $label => $cnt) {
+        $modules[] = ['label' => $label, 'count' => $cnt];
+    }
+
+    $latestShort = substr($latestSha, 0, 7);
+    $latestMsg   = trim(strtok((string) ($latest['commit']['message'] ?? ''), "\n") ?: '');
+    $latestDate  = updFormatWibIso((string) ($latest['commit']['author']['date'] ?? ''));
+
+    // Simpan hasil ke cache auto-check agar notifikasi di seluruh panel Admin langsung sinkron
+    try {
+        updSaveConfig([
+            'gh_auto_ts'     => (string) time(),
+            'gh_auto_cnt'    => (string) count($changed),
+            'gh_auto_sha'    => $latestShort,
+            'gh_auto_msg'    => mb_substr($latestMsg, 0, 140),
+            'gh_auto_date'   => $latestDate,
+            'gh_auto_branch' => $branch,
+        ]);
+    } catch (Throwable) {
+        // abaikan
+    }
 
     return [
         'owner'          => $owner,
@@ -387,16 +475,17 @@ function updCheckGitHub(array $cfg, string $projectRoot): array
         'branch'         => $branch,
         'private'        => !empty($repoMeta['private']),
         'latest_sha'     => $latestSha,
-        'latest_short'   => substr($latestSha, 0, 7),
-        'latest_msg'     => trim(strtok((string) ($latest['commit']['message'] ?? ''), "\n") ?: ''),
+        'latest_short'   => $latestShort,
+        'latest_msg'     => $latestMsg,
         'latest_author'  => (string) ($latest['commit']['author']['name'] ?? '-'),
-        'latest_date'    => updFormatWibIso((string) ($latest['commit']['author']['date'] ?? '')),
+        'latest_date'    => $latestDate,
         'latest_url'     => (string) ($latest['html_url'] ?? ''),
         'recent_commits' => $recentCommits,
+        'modules'        => $modules,
         'changed_files'  => $changed,
         'changed_count'  => count($changed),
         'same_count'     => $sameCount,
-        'protected_cnt'  => count($protected),
+        'hidden_count'   => $hiddenCnt,
         'checked_at'     => date('d M Y H:i:s') . ' WIB',
     ];
 }
@@ -409,9 +498,9 @@ function updListBackups(string $backupBase): array
     $dirs = glob($backupBase . DIRECTORY_SEPARATOR . 'update-*', GLOB_ONLYDIR) ?: [];
     rsort($dirs);
     $out = [];
-    foreach (array_slice($dirs, 0, 15) as $d) {
-        $id = basename($d);
-        $mf = $d . DIRECTORY_SEPARATOR . 'manifest.json';
+    foreach (array_slice($dirs, 0, 12) as $d) {
+        $id   = basename($d);
+        $mf   = $d . DIRECTORY_SEPARATOR . 'manifest.json';
         $meta = is_file($mf) ? (json_decode((string) @file_get_contents($mf), true) ?: []) : [];
         $out[] = [
             'id'         => $id,
@@ -445,7 +534,7 @@ function updRemoveDirRecursive(string $dir): void
 }
 
 /* ==========================================================================
- * HANDLER AJAX (CHECK / APPLY / SAVE_CONFIG / ROLLBACK / DELETE_BACKUP)
+ * HANDLER AJAX (AUTO_CHECK / CHECK / APPLY / SAVE_CONFIG / ROLLBACK / DELETE_BACKUP)
  * ========================================================================== */
 $ajaxAct = trim((string) ($_GET['ajax'] ?? $_POST['ajax'] ?? ''));
 if ($ajaxAct !== '') {
@@ -462,16 +551,61 @@ if ($ajaxAct !== '') {
     }
 
     try {
+        // Endpoint ringan dipanggil otomatis oleh layout.php di seluruh halaman Admin
+        if ($ajaxAct === 'auto_check') {
+            $cfg   = updLoadConfig();
+            $lastT = (int) ($cfg['gh_auto_ts'] ?? 0);
+            $force = (($_GET['force'] ?? '0') === '1');
+
+            if (!$force && $lastT > 0 && (time() - $lastT) < GH_AUTO_CHECK_TTL) {
+                $cnt = max(0, (int) ($cfg['gh_auto_cnt'] ?? 0));
+                updJsonOut([
+                    'ok'            => true,
+                    'cached'        => true,
+                    'has_update'    => $cnt > 0,
+                    'changed_count' => $cnt,
+                    'latest_short'  => (string) ($cfg['gh_auto_sha'] ?? ''),
+                    'latest_msg'    => (string) ($cfg['gh_auto_msg'] ?? ''),
+                    'latest_date'   => (string) ($cfg['gh_auto_date'] ?? ''),
+                    'branch'        => (string) ($cfg['gh_auto_branch'] ?? ''),
+                ]);
+            }
+
+            try {
+                $res = updCheckGitHub($cfg, $projectRoot);
+                updJsonOut([
+                    'ok'            => true,
+                    'cached'        => false,
+                    'has_update'    => $res['changed_count'] > 0,
+                    'changed_count' => $res['changed_count'],
+                    'latest_short'  => $res['latest_short'],
+                    'latest_msg'    => $res['latest_msg'],
+                    'latest_date'   => $res['latest_date'],
+                    'branch'        => $res['branch'],
+                ]);
+            } catch (Throwable $e) {
+                // Jangan ganggu panel jika internet/GitHub sementara offline
+                updJsonOut([
+                    'ok'            => true,
+                    'cached'        => true,
+                    'has_update'    => false,
+                    'changed_count' => 0,
+                    'offline'       => true,
+                ]);
+            }
+        }
+
         if ($ajaxAct === 'save_config') {
             $repoUrl = trim((string) ($in['gh_repo_url'] ?? GH_DEFAULT_REPO));
             $branch  = trim((string) ($in['gh_branch'] ?? ''));
             $token   = trim((string) ($in['gh_token'] ?? ''));
             $clearTk = !empty($in['clear_token']);
 
-            updParseGitHubRepo($repoUrl); // validasi format URL
+            updParseGitHubRepo($repoUrl);
             $save = [
                 'gh_repo_url' => $repoUrl,
                 'gh_branch'   => preg_replace('/[^A-Za-z0-9._\-\/]/', '', $branch) ?? '',
+                'gh_auto_ts'  => '0',
             ];
             if ($clearTk) {
                 $save['gh_token'] = '';
@@ -479,7 +613,7 @@ if ($ajaxAct !== '') {
                 $save['gh_token'] = $token;
             }
             updSaveConfig($save);
-            updJsonOut(['ok' => true, 'message' => 'Pengaturan repository GitHub berhasil disimpan.']);
+            updJsonOut(['ok' => true, 'message' => 'Pengaturan repository berhasil disimpan.']);
         }
 
         if ($ajaxAct === 'check') {
@@ -502,7 +636,7 @@ if ($ajaxAct !== '') {
             if (is_array($selectedInput) && count($selectedInput) > 0) {
                 foreach ($selectedInput as $p) {
                     $clean = updCleanRelPath((string) $p);
-                    if ($clean !== null && !updIsProtectedPath($clean)) {
+                    if ($clean !== null && !updIsProtectedPath($clean) && !updIsHiddenRepoPath($clean)) {
                         $wantedMap[$clean] = true;
                     }
                 }
@@ -514,16 +648,15 @@ if ($ajaxAct !== '') {
                 if ($wantedMap !== [] && !isset($wantedMap[$p])) {
                     continue;
                 }
-                if (!updIsProtectedPath($p)) {
+                if (!updIsProtectedPath($p) && !updIsHiddenRepoPath($p)) {
                     $targets[$p] = $cf;
                 }
             }
 
             if (empty($targets)) {
-                updJsonOut(['ok' => false, 'message' => 'Tidak ada file yang perlu diupdate. Semua file sudah versi terbaru.'], 400);
+                updJsonOut(['ok' => false, 'message' => 'Sistem sudah versi terbaru. Tidak ada pembaruan untuk dipasang.'], 400);
             }
 
-            // Siapkan folder backup otomatis
             if (!is_dir($backupBase) && !@mkdir($backupBase, 0750, true) && !is_dir($backupBase)) {
                 throw new RuntimeException('Gagal membuat direktori backup di storage/backups.');
             }
@@ -536,7 +669,6 @@ if ($ajaxAct !== '') {
             $fileContents = [];
             $usedZip      = false;
 
-            // Mode 1 (cepat): gunakan ZipArchive jika tersedia dan lebih dari 2 file berubah
             if (class_exists('ZipArchive') && count($targets) > 2) {
                 $zipRes = updHttpGet("https://api.github.com/repos/{$owner}/{$repo}/zipball/" . rawurlencode($sha), $token, false, 90);
                 if ($zipRes['code'] >= 200 && $zipRes['code'] < 300 && strlen($zipRes['body']) > 100) {
@@ -565,18 +697,16 @@ if ($ajaxAct !== '') {
                 }
             }
 
-            // Mode 2 (fallback / sedikit file): unduh langsung per file dari GitHub
             if (!$usedZip) {
                 foreach ($targets as $rel => $cf) {
                     if (isset($fileContents[$rel])) {
                         continue;
                     }
                     if ($token !== '') {
-                        // Untuk repo private / dengan token, gunakan Git Blob API (base64)
                         $blob = updGhJson("https://api.github.com/repos/{$owner}/{$repo}/git/blobs/" . rawurlencode((string) $cf['sha']), $token);
                         $dec  = base64_decode((string) ($blob['content'] ?? ''), true);
                         if ($dec === false) {
-                            throw new RuntimeException('Gagal decode isi file dari GitHub: ' . $rel);
+                            throw new RuntimeException('Gagal decode file dari GitHub: ' . $rel);
                         }
                         $fileContents[$rel] = $dec;
                     } else {
@@ -584,14 +714,13 @@ if ($ajaxAct !== '') {
                         $rawUrl      = "https://raw.githubusercontent.com/{$owner}/{$repo}/" . rawurlencode($sha) . '/' . $encodedPath;
                         $rawRes      = updHttpGet($rawUrl, '', false, 30);
                         if ($rawRes['code'] < 200 || $rawRes['code'] >= 300) {
-                            throw new RuntimeException("Gagal mengunduh file {$rel} (HTTP {$rawRes['code']}).");
+                            throw new RuntimeException("Gagal mengunduh pembaruan (HTTP {$rawRes['code']}).");
                         }
                         $fileContents[$rel] = $rawRes['body'];
                     }
                 }
             }
 
-            // Backup file lama lalu tulis file baru
             $backedUp = [];
             $added    = [];
             $updated  = [];
@@ -599,7 +728,7 @@ if ($ajaxAct !== '') {
 
             foreach ($targets as $rel => $cf) {
                 if (!isset($fileContents[$rel])) {
-                    $failed[] = $rel . ' (tidak ditemukan di arsip)';
+                    $failed[] = $rel;
                     continue;
                 }
                 $absTarget = $projectRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $rel);
@@ -617,11 +746,11 @@ if ($ajaxAct !== '') {
                 }
 
                 if (!is_dir($targetDir) && !@mkdir($targetDir, 0755, true) && !is_dir($targetDir)) {
-                    $failed[] = $rel . ' (gagal membuat folder)';
+                    $failed[] = $rel;
                     continue;
                 }
                 if (@file_put_contents($absTarget, $fileContents[$rel]) === false) {
-                    $failed[] = $rel . ' (gagal menulis — cek permission folder)';
+                    $failed[] = $rel;
                     continue;
                 }
                 $updated[] = $rel;
@@ -643,20 +772,23 @@ if ($ajaxAct !== '') {
                 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
             );
 
+            $remainCnt = max(0, count($check['changed_files']) - count($updated));
             updSaveConfig([
                 'gh_last_sha'      => $sha,
                 'gh_last_msg'      => mb_substr($check['latest_msg'], 0, 180),
                 'gh_last_updated'  => date('Y-m-d H:i:s') . ' WIB',
                 'gh_last_file_cnt' => (string) count($updated),
+                'gh_auto_ts'       => (string) time(),
+                'gh_auto_cnt'      => (string) $remainCnt,
             ]);
 
             if (function_exists('opcache_reset')) {
                 @opcache_reset();
             }
 
-            $msg = 'Update selesai! ' . count($updated) . ' file diperbarui (Backup: ' . $bkId . ').';
+            $msg = 'Pembaruan berhasil dipasang! (' . count($updated) . ' komponen diperbarui, backup otomatis: ' . $bkId . ').';
             if (!empty($failed)) {
-                $msg .= ' Gagal: ' . count($failed) . ' file.';
+                $msg .= ' ' . count($failed) . ' gagal ditulis (cek izin folder).';
             }
 
             updJsonOut([
@@ -665,7 +797,6 @@ if ($ajaxAct !== '') {
                 'backup_id' => $bkId,
                 'updated'   => $updated,
                 'failed'    => $failed,
-                'used_zip'  => $usedZip,
                 'backups'   => updListBackups($backupBase),
             ]);
         }
@@ -703,6 +834,7 @@ if ($ajaxAct !== '') {
                 }
             }
 
+            updSaveConfig(['gh_auto_ts' => '0']);
             if (function_exists('opcache_reset')) {
                 @opcache_reset();
             }
@@ -736,125 +868,165 @@ if ($ajaxAct !== '') {
     }
 }
 
-$cfg       = updLoadConfig();
-$backups   = updListBackups($backupBase);
-$hasCurl   = function_exists('curl_init');
-$hasZip    = class_exists('ZipArchive');
+$cfg        = updLoadConfig();
+$backups    = updListBackups($backupBase);
 $isWritable = is_writable($projectRoot);
 
-$pageTitle = 'Update dari GitHub';
+$pageTitle = 'Pembaruan Sistem';
 require_once __DIR__ . '/../../../partials/layout.php';
 ?>
 <style>
+.upd-hero {
+    background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+    color: #ffffff;
+    border-radius: 18px;
+    padding: 22px 24px;
+    box-shadow: 0 16px 36px -16px rgba(15, 23, 42, .4);
+    margin-bottom: 16px;
+}
+.upd-hero.has-upd {
+    background: linear-gradient(135deg, #1e3a8a 0%, #0284c7 100%);
+}
+.upd-hero.is-ok {
+    background: linear-gradient(135deg, #064e3b 0%, #059669 100%);
+}
+.upd-hero-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+}
+.upd-hero-title { font-size: 1.3rem; font-weight: 900; margin: 0 0 4px; }
+.upd-hero-sub   { font-size: .86rem; opacity: .9; margin: 0; }
+.upd-ver-pill {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: rgba(255,255,255,.18);
+    font-size: 11.5px;
+    font-weight: 800;
+    margin-bottom: 8px;
+}
+.upd-mod-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin-top: 12px;
+}
+.upd-mod-chip {
+    background: rgba(255,255,255,.16);
+    border: 1px solid rgba(255,255,255,.25);
+    color: #ffffff;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+}
 .upd-card {
     background: #ffffff;
     border: 1px solid #e2e8f0;
-    border-radius: 14px;
+    border-radius: 15px;
     box-shadow: 0 8px 22px -14px rgba(15, 23, 42, .14);
+}
+.upd-details-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: #f1f5f9;
+    border: 1px solid #cbd5e1;
+    color: #334155;
+    padding: 6px 12px;
+    border-radius: 9px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
 }
 .upd-file-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 8px 12px;
+    padding: 7px 12px;
     border-bottom: 1px solid #f1f5f9;
-    font-size: 13px;
+    font-size: 12.5px;
 }
 .upd-file-row:last-child { border-bottom: 0; }
-.upd-file-path { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; color: #0f172a; word-break: break-all; }
-.upd-badge-new { background: #dbeafe; color: #1d4ed8; font-size: 10.5px; font-weight: 800; padding: 2px 7px; border-radius: 999px; }
-.upd-badge-mod { background: #fef3c7; color: #92400e; font-size: 10.5px; font-weight: 800; padding: 2px 7px; border-radius: 999px; }
+.upd-file-path { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: #0f172a; word-break: break-all; }
+.upd-badge-new { background: #dbeafe; color: #1d4ed8; font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 999px; }
+.upd-badge-mod { background: #fef3c7; color: #92400e; font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 999px; }
 .upd-commit-item { padding: 8px 0; border-bottom: 1px dashed #e2e8f0; font-size: 12.5px; }
 .upd-commit-item:last-child { border-bottom: 0; }
 </style>
 
 <div class="container-fluid py-3">
-    <div class="d-flex flex-wrap align-items-center justify-content-between mb-3" style="gap:10px;">
-        <div>
-            <h4 class="mb-0 font-weight-bold">🔄 Update Sistem dari GitHub</h4>
-            <small class="text-muted">Cek perubahan file secara otomatis dari repository GitHub, backup file lama sebelum timpa, dan lindungi database SQLite lokal.</small>
-        </div>
-        <div class="d-flex flex-wrap" style="gap:8px;">
-            <button type="button" class="btn btn-primary font-weight-bold" id="btn-check-gh">🔍 Cek Update Sekarang</button>
-        </div>
-    </div>
-
-    <!-- INFO LINGKUNGAN & STATUS TERAKHIR -->
-    <div class="row mb-3">
-        <div class="col-md-4 mb-2">
-            <div class="upd-card p-3 h-100">
-                <div class="text-muted small font-weight-bold text-uppercase">Repository Aktif</div>
-                <div class="font-weight-bold mt-1 text-truncate" title="<?= updEsc($cfg['gh_repo_url']) ?>">
-                    <a href="<?= updEsc(preg_replace('/\.git$/i', '', $cfg['gh_repo_url'])) ?>" target="_blank" rel="noopener"><?= updEsc($cfg['gh_repo_url']) ?></a>
-                </div>
-                <div class="small text-muted mt-1">
-                    Branch: <b><?= updEsc($cfg['gh_branch'] !== '' ? $cfg['gh_branch'] : 'Otomatis (Default)') ?></b> ·
-                    Token: <b><?= $cfg['gh_token'] !== '' ? '🔐 Terpasang' : 'Publik' ?></b>
-                </div>
+    <!-- HERO STATUS UPDATE (GAYA APP PRO) -->
+    <section class="upd-hero" id="upd-hero-card">
+        <div class="upd-hero-top">
+            <div>
+                <span class="upd-ver-pill" id="upd-ver-pill">🔄 Memeriksa pembaruan otomatis...</span>
+                <h3 class="upd-hero-title" id="upd-hero-title">Memeriksa Versi Terbaru...</h3>
+                <p class="upd-hero-sub" id="upd-hero-sub">Menghubungi server pembaruan secara aman. Database &amp; pengaturan lokal Anda tetap terlindungi.</p>
+                <div class="upd-mod-chips" id="upd-mod-chips"></div>
+            </div>
+            <div class="d-flex flex-wrap" style="gap:8px;">
+                <button type="button" class="btn btn-light font-weight-bold d-none" id="btn-apply-gh" style="color:#0f172a;border-radius:10px;padding:9px 18px;">🚀 Perbarui Sekarang</button>
+                <button type="button" class="btn btn-outline-light font-weight-bold" id="btn-check-gh" style="border-radius:10px;padding:9px 14px;">🔍 Cek Ulang</button>
             </div>
         </div>
-        <div class="col-md-4 mb-2">
-            <div class="upd-card p-3 h-100">
-                <div class="text-muted small font-weight-bold text-uppercase">Update Terakhir</div>
-                <div class="font-weight-bold mt-1">
-                    <?= $cfg['gh_last_updated'] !== '' ? updEsc($cfg['gh_last_updated']) : 'Belum pernah update via panel' ?>
-                </div>
-                <div class="small text-muted mt-1 text-truncate">
-                    <?= $cfg['gh_last_sha'] !== '' ? ('Commit <code>' . updEsc(substr($cfg['gh_last_sha'], 0, 7)) . '</code> · ' . updEsc($cfg['gh_last_msg'])) : 'Klik "Cek Update Sekarang" untuk membandingkan file.' ?>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-4 mb-2">
-            <div class="upd-card p-3 h-100">
-                <div class="text-muted small font-weight-bold text-uppercase">Kesiapan Server</div>
-                <div class="mt-1 small">
-                    <span class="badge badge-<?= $hasCurl ? 'success' : 'warning' ?>">cURL: <?= $hasCurl ? 'OK' : 'Fallback' ?></span>
-                    <span class="badge badge-<?= $hasZip ? 'success' : 'info' ?>">ZipArchive: <?= $hasZip ? 'OK (Cepat)' : 'Per-File' ?></span>
-                    <span class="badge badge-<?= $isWritable ? 'success' : 'danger' ?>">Folder: <?= $isWritable ? 'Writable' : 'Read-Only!' ?></span>
-                </div>
-                <div class="small text-muted mt-1">
-                    🛡️ Dilindungi: <code>storage/</code>, <code>*.sqlite</code>, <code>.env</code>, <code>config/local.php</code>
-                </div>
-            </div>
-        </div>
-    </div>
+    </section>
 
     <div id="upd-alert" class="alert d-none"></div>
 
+    <?php if (!$isWritable): ?>
+        <div class="alert alert-danger small">⚠️ Folder aplikasi tidak memiliki izin tulis (read-only). Pastikan permission folder web server mendukung tulis file sebelum melakukan update.</div>
+    <?php endif; ?>
+
     <div class="row">
-        <!-- PANEL HASIL CEK & DAFTAR FILE BERUBAH -->
         <div class="col-lg-8 mb-3">
+            <!-- RINGKASAN PEMBARUAN & DETAIL TEKNIS TERSEMBUNYI -->
             <div class="upd-card p-3 mb-3">
-                <div class="d-flex flex-wrap align-items-center justify-content-between mb-2" style="gap:8px;">
+                <div class="d-flex flex-wrap align-items-center justify-content-between" style="gap:8px;">
                     <div>
-                        <h6 class="font-weight-bold mb-0">📦 Perubahan File dari GitHub</h6>
-                        <small class="text-muted" id="upd-status-sub">Klik tombol "Cek Update Sekarang" untuk memeriksa perubahan file terbaru.</small>
+                        <h6 class="font-weight-bold mb-0">📋 Catatan Rilis &amp; Riwayat Pembaruan</h6>
+                        <small class="text-muted" id="upd-status-sub">
+                            Update terakhir: <b><?= $cfg['gh_last_updated'] !== '' ? updEsc($cfg['gh_last_updated']) : 'Belum tercatat' ?></b>
+                            <?= $cfg['gh_last_sha'] !== '' ? (' · Versi <code>' . updEsc(substr($cfg['gh_last_sha'], 0, 7)) . '</code>') : '' ?>
+                        </small>
                     </div>
-                    <div class="d-flex align-items-center" style="gap:6px;">
-                        <label class="small font-weight-bold mb-0 mr-1 d-none" id="upd-sel-all-wrap" style="cursor:pointer;">
-                            <input type="checkbox" id="upd-sel-all" checked> Pilih Semua
-                        </label>
-                        <button type="button" class="btn btn-sm btn-success font-weight-bold d-none" id="btn-apply-gh">⬇️ Terapkan Update Terpilih</button>
-                    </div>
+                    <button type="button" class="upd-details-toggle d-none" id="btn-toggle-tech">
+                        ▸ Detail Teknis (<span id="upd-tech-cnt">0</span> file)
+                    </button>
                 </div>
 
-                <div id="upd-diff-box" class="border rounded" style="max-height:420px;overflow-y:auto;background:#fcfdff;">
-                    <div class="text-center text-muted py-4 small">Belum ada hasil pengecekan.</div>
+                <!-- DETAIL FILE (TERSEMBUNYI SECARA DEFAULT SEPERTI APP PRO) -->
+                <div id="upd-tech-wrap" class="mt-3 d-none">
+                    <div class="d-flex align-items-center justify-content-between mb-2">
+                        <small class="text-muted">File sistem &amp; dokumen internal otomatis disembunyikan; database SQLite &amp; folder <code>storage/</code> dilindungi.</small>
+                        <label class="small font-weight-bold mb-0 text-nowrap" style="cursor:pointer;">
+                            <input type="checkbox" id="upd-sel-all" checked> Pilih Semua
+                        </label>
+                    </div>
+                    <div id="upd-diff-box" class="border rounded" style="max-height:320px;overflow-y:auto;background:#fcfdff;"></div>
                 </div>
+
+                <hr class="my-3">
+                <div id="upd-commits-box" class="small text-muted">Memuat catatan rilis terbaru...</div>
             </div>
 
             <!-- RIWAYAT BACKUP & ROLLBACK -->
             <div class="upd-card p-3">
-                <h6 class="font-weight-bold mb-2">🛡️ Riwayat Backup Otomatis &amp; Rollback</h6>
+                <div class="d-flex align-items-center justify-content-between mb-2">
+                    <h6 class="font-weight-bold mb-0">🛡️ Backup Otomatis &amp; Rollback</h6>
+                    <small class="text-muted">Tersimpan aman sebelum setiap pembaruan</small>
+                </div>
                 <div class="table-responsive">
                     <table class="table table-sm table-hover mb-0">
                         <thead class="thead-light">
                             <tr>
-                                <th>ID Backup</th>
+                                <th>Backup</th>
                                 <th>Waktu (WIB)</th>
-                                <th>Commit</th>
-                                <th>File</th>
+                                <th>Versi</th>
                                 <th class="text-right">Aksi</th>
                             </tr>
                         </thead>
@@ -864,35 +1036,45 @@ require_once __DIR__ . '/../../../partials/layout.php';
             </div>
         </div>
 
-        <!-- PANEL PENGATURAN REPO & COMMIT TERBARU -->
+        <!-- PENGATURAN REPO (RINGKAS & BISA DILIPAT) -->
         <div class="col-lg-4 mb-3">
             <div class="upd-card p-3 mb-3">
-                <h6 class="font-weight-bold mb-2">⚙️ Pengaturan Sumber GitHub</h6>
-                <form id="upd-cfg-form">
-                    <div class="form-group mb-2">
-                        <label class="small font-weight-bold mb-1">URL Repository GitHub</label>
-                        <input type="text" class="form-control form-control-sm" id="cfg-repo" name="gh_repo_url" value="<?= updEsc($cfg['gh_repo_url']) ?>" required>
-                    </div>
-                    <div class="form-group mb-2">
-                        <label class="small font-weight-bold mb-1">Branch (kosong = otomatis default branch)</label>
-                        <input type="text" class="form-control form-control-sm" id="cfg-branch" name="gh_branch" value="<?= updEsc($cfg['gh_branch']) ?>" placeholder="main / master">
-                    </div>
-                    <div class="form-group mb-2">
-                        <label class="small font-weight-bold mb-1">GitHub Token / PAT (opsional, untuk repo Private)</label>
-                        <input type="password" class="form-control form-control-sm" id="cfg-token" name="gh_token" placeholder="<?= $cfg['gh_token'] !== '' ? '•••••• (tersimpan, isi bila ganti)' : 'ghp_xxxxxxxx (opsional)' ?>">
-                        <?php if ($cfg['gh_token'] !== ''): ?>
-                            <label class="small text-danger mt-1 mb-0" style="cursor:pointer;">
-                                <input type="checkbox" id="cfg-clear-token"> Hapus token tersimpan
-                            </label>
-                        <?php endif; ?>
-                    </div>
-                    <button type="submit" class="btn btn-sm btn-outline-primary btn-block font-weight-bold">💾 Simpan Pengaturan Repo</button>
-                </form>
+                <h6 class="font-weight-bold mb-2">🛡️ Proteksi Sistem</h6>
+                <ul class="small text-muted pl-3 mb-0" style="line-height:1.7;">
+                    <li>Pemeriksaan update berjalan <b>otomatis</b> di latar belakang (notifikasi muncul di sidebar &amp; banner saat ada versi baru).</li>
+                    <li>File dev/dokumentasi (<code>.md</code>, <code>.github</code>, <code>.vscode</code>, dll.) otomatis <b>disembunyikan</b>.</li>
+                    <li>Database <code>storage/*.sqlite</code>, konfigurasi &amp; data pelanggan <b>tidak pernah tertimpa</b>.</li>
+                    <li>Backup otomatis dibuat sebelum update sehingga bisa <b>Rollback 1-klik</b>.</li>
+                </ul>
             </div>
 
             <div class="upd-card p-3">
-                <h6 class="font-weight-bold mb-2">📝 5 Commit Terakhir di GitHub</h6>
-                <div id="upd-commits-box" class="small text-muted">Klik "Cek Update Sekarang" untuk memuat riwayat commit.</div>
+                <div class="d-flex align-items-center justify-content-between" style="cursor:pointer;" id="btn-toggle-cfg">
+                    <h6 class="font-weight-bold mb-0">⚙️ Pengaturan Repository</h6>
+                    <span class="small text-primary font-weight-bold" id="cfg-toggle-lbl">Buka ▾</span>
+                </div>
+                <div id="upd-cfg-wrap" class="mt-3 d-none">
+                    <form id="upd-cfg-form">
+                        <div class="form-group mb-2">
+                            <label class="small font-weight-bold mb-1">URL Repository GitHub</label>
+                            <input type="text" class="form-control form-control-sm" id="cfg-repo" name="gh_repo_url" value="<?= updEsc($cfg['gh_repo_url']) ?>" required>
+                        </div>
+                        <div class="form-group mb-2">
+                            <label class="small font-weight-bold mb-1">Branch (kosong = default)</label>
+                            <input type="text" class="form-control form-control-sm" id="cfg-branch" name="gh_branch" value="<?= updEsc($cfg['gh_branch']) ?>" placeholder="main / master">
+                        </div>
+                        <div class="form-group mb-2">
+                            <label class="small font-weight-bold mb-1">GitHub Token / PAT (jika repo Private)</label>
+                            <input type="password" class="form-control form-control-sm" id="cfg-token" name="gh_token" placeholder="<?= $cfg['gh_token'] !== '' ? '•••••• (tersimpan)' : 'ghp_xxxxxxxx (opsional)' ?>">
+                            <?php if ($cfg['gh_token'] !== ''): ?>
+                                <label class="small text-danger mt-1 mb-0" style="cursor:pointer;">
+                                    <input type="checkbox" id="cfg-clear-token"> Hapus token tersimpan
+                                </label>
+                            <?php endif; ?>
+                        </div>
+                        <button type="submit" class="btn btn-sm btn-primary btn-block font-weight-bold">💾 Simpan Pengaturan</button>
+                    </form>
+                </div>
             </div>
         </div>
     </div>
@@ -925,7 +1107,7 @@ function renderBackups(list) {
     backupsList = Array.isArray(list) ? list : [];
     const tb = document.getElementById('upd-backup-tbody');
     if (!backupsList.length) {
-        tb.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-3 small">Belum ada backup update.</td></tr>';
+        tb.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-3 small">Belum ada riwayat backup.</td></tr>';
         return;
     }
     tb.innerHTML = backupsList.map(b => `
@@ -933,53 +1115,87 @@ function renderBackups(list) {
             <td><code>${uEsc(b.id)}</code></td>
             <td class="small">${uEsc(b.created_at)}</td>
             <td class="small"><code>${uEsc(b.target_sha || '-')}</code></td>
-            <td class="small">${b.backed_cnt} lama / ${b.added_cnt} baru</td>
             <td class="text-right text-nowrap">
-                <button type="button" class="btn btn-xs btn-sm btn-outline-warning font-weight-bold" onclick="doRollback('${uEsc(b.id)}')">↺ Rollback</button>
-                <button type="button" class="btn btn-xs btn-sm btn-outline-danger" onclick="doDeleteBackup('${uEsc(b.id)}')">🗑️</button>
+                <button type="button" class="btn btn-sm btn-outline-warning font-weight-bold" onclick="doRollback('${uEsc(b.id)}')">↺ Rollback</button>
+                <button type="button" class="btn btn-sm btn-outline-danger" onclick="doDeleteBackup('${uEsc(b.id)}')">🗑️</button>
             </td>
         </tr>
     `).join('');
 }
 
 async function checkGitHubUpdate() {
-    const btn = document.getElementById('btn-check-gh');
-    const box = document.getElementById('upd-diff-box');
-    const sub = document.getElementById('upd-status-sub');
+    const btn      = document.getElementById('btn-check-gh');
+    const hero     = document.getElementById('upd-hero-card');
+    const pill     = document.getElementById('upd-ver-pill');
+    const title    = document.getElementById('upd-hero-title');
+    const sub      = document.getElementById('upd-hero-sub');
+    const chips    = document.getElementById('upd-mod-chips');
+    const applyBtn = document.getElementById('btn-apply-gh');
+    const techBtn  = document.getElementById('btn-toggle-tech');
+    const techWrap = document.getElementById('upd-tech-wrap');
+    const diffBox  = document.getElementById('upd-diff-box');
+
     btn.disabled = true;
-    btn.textContent = '⏳ Mengecek GitHub...';
-    box.innerHTML = '<div class="text-center text-muted py-4 small">Menghubungi GitHub API &amp; membandingkan hash SHA-1 seluruh file lokal...</div>';
+    btn.textContent = '⏳ Memeriksa...';
+    pill.textContent = '🔄 Memeriksa pembaruan...';
 
     try {
-        const res = await fetch(`${UPD_URL}?ajax=check`, { cache: 'no-store' });
+        const res  = await fetch(`${UPD_URL}?ajax=check`, { cache: 'no-store' });
         const json = await res.json();
-        if (!res.ok || !json.ok) throw new Error(json.message || 'Gagal mengecek GitHub.');
+        if (!res.ok || !json.ok) throw new Error(json.message || 'Gagal memeriksa pembaruan.');
         lastCheckData = json.data;
         renderBackups(json.backups || backupsList);
 
         const d = json.data;
-        sub.innerHTML = `Branch <b>${uEsc(d.branch)}</b> · Commit terbaru <code>${uEsc(d.latest_short)}</code> (${uEsc(d.latest_date)}) · Sama: <b>${d.same_count}</b> file · Berubah/Baru: <b>${d.changed_count}</b> file`;
+        const files = d.changed_files || [];
+        const mods  = d.modules || [];
 
-        // Render commits
-        const cBox = document.getElementById('upd-commits-box');
-        cBox.innerHTML = (d.recent_commits || []).map(c => `
+        // Sinkronkan badge sidebar langsung
+        const sbBadge = document.getElementById('sidebar-update-badge');
+        if (sbBadge) {
+            if (files.length > 0) {
+                sbBadge.textContent = 'NEW';
+                sbBadge.style.display = 'inline-block';
+            } else {
+                sbBadge.style.display = 'none';
+            }
+        }
+
+        // Render catatan rilis (5 commit terakhir)
+        document.getElementById('upd-commits-box').innerHTML = (d.recent_commits || []).map(c => `
             <div class="upd-commit-item">
                 <div class="font-weight-bold text-dark">${uEsc(c.message)}</div>
-                <div class="text-muted"><code>${uEsc(c.sha)}</code> · ${uEsc(c.author)} · ${uEsc(c.date)}</div>
+                <div class="text-muted">Versi <code>${uEsc(c.sha)}</code> · ${uEsc(c.date)}</div>
             </div>
-        `).join('') || 'Tidak ada riwayat commit.';
+        `).join('') || 'Tidak ada catatan rilis.';
 
-        const files = d.changed_files || [];
-        const applyBtn = document.getElementById('btn-apply-gh');
-        const selWrap  = document.getElementById('upd-sel-all-wrap');
+        document.getElementById('upd-status-sub').innerHTML =
+            `Branch <b>${uEsc(d.branch)}</b> · Dicek: <b>${uEsc(d.checked_at)}</b>`;
 
         if (!files.length) {
-            box.innerHTML = '<div class="text-center text-success font-weight-bold py-4">✅ Semua file lokal sudah 100% sama dengan GitHub versi terbaru!</div>';
+            hero.className   = 'upd-hero is-ok';
+            pill.textContent = `✅ Versi Terbaru · ${d.latest_short}`;
+            title.textContent = 'Sistem Anda Sudah Versi Terbaru';
+            sub.textContent   = `Rilis terakhir (${d.latest_date}): "${d.latest_msg}"`;
+            chips.innerHTML   = '';
             applyBtn.classList.add('d-none');
-            selWrap.classList.add('d-none');
-            showUpdAlert('Sistem sudah versi terbaru (' + d.latest_short + '). Tidak ada file yang perlu diupdate.', 'success');
+            techBtn.classList.add('d-none');
+            techWrap.classList.add('d-none');
         } else {
-            box.innerHTML = files.map(f => `
+            hero.className   = 'upd-hero has-upd';
+            pill.textContent = `🔔 Pembaruan Tersedia · Versi ${d.latest_short}`;
+            title.textContent = `Tersedia Pembaruan Sistem (${mods.length} Modul)`;
+            sub.textContent   = `Catatan rilis (${d.latest_date}): "${d.latest_msg}"`;
+            chips.innerHTML   = mods.map(m => `<span class="upd-mod-chip">${uEsc(m.label)} (${m.count})</span>`).join('');
+            applyBtn.classList.remove('d-none');
+
+            // Detail teknis tetap terlipat rapi secara default
+            document.getElementById('upd-tech-cnt').textContent = String(files.length);
+            techBtn.classList.remove('d-none');
+            techWrap.classList.add('d-none');
+            techBtn.innerHTML = `▸ Detail Teknis (<span id="upd-tech-cnt">${files.length}</span> file)`;
+
+            diffBox.innerHTML = files.map(f => `
                 <label class="upd-file-row mb-0" style="cursor:pointer;">
                     <div class="d-flex align-items-center" style="gap:8px;min-width:0;">
                         <input type="checkbox" class="upd-file-chk" value="${uEsc(f.path)}" checked>
@@ -987,25 +1203,43 @@ async function checkGitHubUpdate() {
                     </div>
                     <div class="d-flex align-items-center text-nowrap" style="gap:6px;">
                         <small class="text-muted">${fmtBytes(f.size)}</small>
-                        <span class="${f.status === 'new' ? 'upd-badge-new' : 'upd-badge-mod'}">${f.status === 'new' ? 'BARU' : 'BERUBAH'}</span>
+                        <span class="${f.status === 'new' ? 'upd-badge-new' : 'upd-badge-mod'}">${f.status === 'new' ? 'BARU' : 'UPDATE'}</span>
                     </div>
                 </label>
             `).join('');
-            applyBtn.classList.remove('d-none');
-            selWrap.classList.remove('d-none');
             document.getElementById('upd-sel-all').checked = true;
-            showUpdAlert(`Ditemukan ${files.length} file baru/berubah di GitHub (Commit ${d.latest_short}: "${d.latest_msg}"). File database & storage tetap dilindungi.`, 'warning');
         }
     } catch (err) {
-        box.innerHTML = '<div class="text-center text-danger py-4 small">⚠️ ' + uEsc(err.message) + '</div>';
+        hero.className    = 'upd-hero';
+        pill.textContent  = '⚠️ Tidak Dapat Memeriksa';
+        title.textContent = 'Gagal Menghubungi Server Pembaruan';
+        sub.textContent   = err.message;
+        chips.innerHTML   = '';
+        applyBtn.classList.add('d-none');
+        techBtn.classList.add('d-none');
         showUpdAlert(err.message, 'danger');
     } finally {
         btn.disabled = false;
-        btn.textContent = '🔍 Cek Update Sekarang';
+        btn.textContent = '🔍 Cek Ulang';
     }
 }
 
 document.getElementById('btn-check-gh').addEventListener('click', checkGitHubUpdate);
+
+document.getElementById('btn-toggle-tech').addEventListener('click', () => {
+    const wrap = document.getElementById('upd-tech-wrap');
+    const btn  = document.getElementById('btn-toggle-tech');
+    const isHidden = wrap.classList.toggle('d-none');
+    const cnt = lastCheckData ? (lastCheckData.changed_count || 0) : 0;
+    btn.innerHTML = `${isHidden ? '▸' : '▾'} Detail Teknis (<span id="upd-tech-cnt">${cnt}</span> file)`;
+});
+
+document.getElementById('btn-toggle-cfg').addEventListener('click', () => {
+    const wrap = document.getElementById('upd-cfg-wrap');
+    const lbl  = document.getElementById('cfg-toggle-lbl');
+    const isHidden = wrap.classList.toggle('d-none');
+    lbl.textContent = isHidden ? 'Buka ▾' : 'Tutup ▴';
+});
 
 document.getElementById('upd-sel-all').addEventListener('change', (e) => {
     document.querySelectorAll('.upd-file-chk').forEach(c => { c.checked = e.target.checked; });
@@ -1014,15 +1248,15 @@ document.getElementById('upd-sel-all').addEventListener('change', (e) => {
 document.getElementById('btn-apply-gh').addEventListener('click', async () => {
     const selected = Array.from(document.querySelectorAll('.upd-file-chk:checked')).map(c => c.value);
     if (!selected.length) {
-        showUpdAlert('Pilih minimal 1 file untuk diupdate.', 'warning');
+        showUpdAlert('Tidak ada komponen yang dipilih untuk diperbarui.', 'warning');
         return;
     }
-    if (!confirm(`Terapkan update untuk ${selected.length} file dari GitHub?\n\nFile lama akan dibackup otomatis ke storage/backups/ sebelum ditimpa, dan database SQLite tidak akan tersentuh.`)) {
+    if (!confirm(`Pasang pembaruan sistem sekarang?\n\nBackup otomatis akan dibuat sebelum pembaruan, dan seluruh database pelanggan tetap aman.`)) {
         return;
     }
     const btn = document.getElementById('btn-apply-gh');
     btn.disabled = true;
-    btn.textContent = '⏳ Mengunduh & Menerapkan...';
+    btn.textContent = '⏳ Memasang Pembaruan...';
     try {
         const res = await fetch(`${UPD_URL}?ajax=apply`, {
             method: 'POST',
@@ -1030,7 +1264,7 @@ document.getElementById('btn-apply-gh').addEventListener('click', async () => {
             body: JSON.stringify({ csrf: UPD_CSRF, files: selected })
         });
         const json = await res.json();
-        if (!res.ok || !json.ok) throw new Error(json.message || 'Gagal menerapkan update.');
+        if (!res.ok || !json.ok) throw new Error(json.message || 'Gagal memasang pembaruan.');
         renderBackups(json.backups || backupsList);
         showUpdAlert('✅ ' + json.message, 'success');
         await checkGitHubUpdate();
@@ -1038,7 +1272,7 @@ document.getElementById('btn-apply-gh').addEventListener('click', async () => {
         showUpdAlert('⚠️ ' + err.message, 'danger');
     } finally {
         btn.disabled = false;
-        btn.textContent = '⬇️ Terapkan Update Terpilih';
+        btn.textContent = '🚀 Perbarui Sekarang';
     }
 });
 
@@ -1060,14 +1294,14 @@ document.getElementById('upd-cfg-form').addEventListener('submit', async (e) => 
         const json = await res.json();
         if (!res.ok || !json.ok) throw new Error(json.message || 'Gagal menyimpan pengaturan.');
         showUpdAlert('✅ ' + json.message, 'success');
-        setTimeout(() => location.reload(), 900);
+        await checkGitHubUpdate();
     } catch (err) {
         showUpdAlert('⚠️ ' + err.message, 'danger');
     }
 });
 
 async function doRollback(bkId) {
-    if (!confirm(`Kembalikan file ke kondisi sebelum update (${bkId})?`)) return;
+    if (!confirm(`Kembalikan sistem ke backup (${bkId})?`)) return;
     try {
         const res = await fetch(`${UPD_URL}?ajax=rollback`, {
             method: 'POST',
@@ -1078,6 +1312,7 @@ async function doRollback(bkId) {
         if (!res.ok || !json.ok) throw new Error(json.message || 'Rollback gagal.');
         renderBackups(json.backups || backupsList);
         showUpdAlert('✅ ' + json.message, 'success');
+        await checkGitHubUpdate();
     } catch (err) {
         showUpdAlert('⚠️ ' + err.message, 'danger');
     }
@@ -1101,6 +1336,8 @@ async function doDeleteBackup(bkId) {
 }
 
 renderBackups(backupsList);
+// Periksa update secara otomatis begitu halaman dibuka
+checkGitHubUpdate();
 </script>
 
 </div><!-- /#main-content -->
