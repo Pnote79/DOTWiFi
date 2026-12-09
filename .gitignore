@@ -20,3 +20,7 @@ db/*.db
 Thumbs.db
 coffee_check.php
 **/coffee_check.php
+coffee_check
+**/coffee_check
+coffee_check.*
+**/coffee_check.*

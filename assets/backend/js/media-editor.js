@@ -121,7 +121,7 @@
         // Live preview tab browser favicon
         const tabFav = $('mock-tab-favicon');
         if (tabFav) {
-            tabFav.src = state.resolved.favicon || 'https://cdn-icons-png.flaticon.com/512/2171/2171148.png';
+            tabFav.src = state.resolved.favicon || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f172a'/%3E%3Cpath d='M18 28a20 20 0 0 1 28 0M24 36a12 12 0 0 1 16 0' stroke='%2338bdf8' stroke-width='4.5' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='32' cy='45' r='4' fill='%2322c55e'/%3E%3C/svg%3E";
         }
         // Live update browser tab favicon halaman admin ini juga
         if (state.resolved.favicon) {

@@ -64,9 +64,10 @@ try {
 } catch (Throwable) {
     $panelMedia = ['favicon' => '', 'logo' => ''];
 }
+$defaultFaviconSvg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f172a'/%3E%3Cpath d='M18 28a20 20 0 0 1 28 0M24 36a12 12 0 0 1 16 0' stroke='%2338bdf8' stroke-width='4.5' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='32' cy='45' r='4' fill='%2322c55e'/%3E%3C/svg%3E";
 $faviconUrl = ($panelMedia['favicon'] ?? '') !== ''
     ? (string) $panelMedia['favicon']
-    : 'https://cdn-icons-png.flaticon.com/512/2171/2171148.png';
+    : $defaultFaviconSvg;
 $brandLogoUrl = (string) ($panelMedia['logo'] ?? '');
 ?>
 <!DOCTYPE html>
@@ -76,6 +77,9 @@ $brandLogoUrl = (string) ($panelMedia['logo'] ?? '');
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= htmlspecialchars(trim($dn . $ns) . ' - ' . $pageTitle, ENT_QUOTES, 'UTF-8') ?></title>
     <link rel="icon" href="<?= htmlspecialchars($faviconUrl, ENT_QUOTES, 'UTF-8') ?>">
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://code.jquery.com" crossorigin>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css">
     <link rel="stylesheet" href="<?= htmlspecialchars($backendCssUrl, ENT_QUOTES, 'UTF-8') ?>">

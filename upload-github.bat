@@ -7,11 +7,10 @@ cd /d "%~dp0"
 set "GIT_USER=Pnote79"
 set "GIT_EMAIL=pnotesastradmaja@gmail.com"
 set "REMOTE_URL=https://github.com/Pnote79/DOTWiFi.git"
-set "IGNORE_FILE=coffee_check.php"
 
-echo ==================================================
-echo   UPLOAD KE GITHUB (AMAN - TANPA HAPUS FILE REMOTE)
-echo ==================================================
+echo ============================================================
+echo   SINKRONISASI LOKAL KE GITHUB (UPDATE & HAPUS FILE LAMA)
+echo ============================================================
 echo.
 
 where git >nul 2>&1
@@ -40,55 +39,47 @@ if errorlevel 1 (
     git remote set-url origin "%REMOTE_URL%"
 )
 
-echo [INFO] Memastikan %IGNORE_FILE% ada di .gitignore...
+echo [INFO] Memastikan coffee_check diabaikan di .gitignore...
 if not exist ".gitignore" (
     type nul > ".gitignore"
 )
-findstr /x /c:"%IGNORE_FILE%" ".gitignore" >nul 2>&1
+
+findstr /x /c:"coffee_check" ".gitignore" >nul 2>&1
 if errorlevel 1 (
-    echo %IGNORE_FILE%>> ".gitignore"
-    echo **/coffee_check.php>> ".gitignore"
+    echo coffee_check>> ".gitignore"
+    echo **/coffee_check>> ".gitignore"
+    echo coffee_check.*>> ".gitignore"
+    echo **/coffee_check.*>> ".gitignore"
 )
 
-echo [INFO] Mengambil data terbaru dari origin/main...
-git fetch origin main >nul 2>&1
-if not errorlevel 1 (
-    git pull origin main --allow-unrelated-histories --no-edit
-    if errorlevel 1 (
-        echo.
-        echo [PERHATIAN] Terjadi merge conflict saat pull!
-        echo Selesaikan konflik di editor, lalu jalankan git add . dan git commit.
-        pause
-        exit /b 1
-    )
-) else (
-    echo [INFO] Branch main di remote belum ada atau masih kosong. Melanjutkan...
-)
-
-REM Lepas pelacakan coffee_check.php jika sudah terlanjur ter-upload ke Git (file lokal tetap ada)
-git ls-files --error-unmatch "%IGNORE_FILE%" >nul 2>&1
-if not errorlevel 1 (
-    echo [INFO] Melepas %IGNORE_FILE% dari pelacakan GitHub tanpa menghapus file lokal...
-    git rm --cached --ignore-unmatch "%IGNORE_FILE%" >nul 2>&1
-)
-for /f "delims=" %%F in ('git ls-files "*/%IGNORE_FILE%" 2^>nul') do (
+REM Lepas pelacakan semua file bernama coffee_check* dari GitHub (file lokal tetap aman)
+for /f "delims=" %%F in ('git ls-files "*coffee_check*" 2^>nul') do (
+    echo [INFO] Menghapus %%F dari GitHub tanpa menghapus file lokal...
     git rm --cached --ignore-unmatch "%%F" >nul 2>&1
 )
 
-echo [INFO] Menambahkan file baru dan file yang diubah...
-git add .
+echo [INFO] Memeriksa pembaruan metadata remote...
+git fetch origin main >nul 2>&1
+
+echo [INFO] Menyinkronkan file baru, file diubah, dan penghapusan file lokal...
+git add -A
 if errorlevel 1 goto :fail
 
 git diff --cached --quiet
 if not errorlevel 1 (
-    echo [INFO] Tidak ada perubahan file baru untuk di-commit.
+    echo [INFO] Tidak ada perubahan baru untuk di-commit.
     goto :push_step
 )
+
+echo.
+echo [DAFTAR PERUBAHAN YANG AKAN DI-UPLOAD]
+git status -s
+echo.
 
 set "COMMIT_MSG="
 set /p "COMMIT_MSG=Masukkan pesan commit (kosongkan untuk otomatis): "
 if "%COMMIT_MSG%"=="" (
-    set "COMMIT_MSG=Update %date% %time%"
+    set "COMMIT_MSG=Sync lokal %date% %time%"
 )
 
 echo [INFO] Melakukan commit...
@@ -101,12 +92,13 @@ git push -u origin main
 if errorlevel 1 goto :fail
 
 echo.
-echo [SUKSES] Semua perubahan berhasil diunggah ke %REMOTE_URL%
+echo [SUKSES] Repository GitHub sudah sesuai dengan folder lokal!
 pause
 exit /b 0
 
 :fail
 echo.
 echo [GAGAL] Terjadi error pada proses Git. Periksa pesan error di atas.
+echo Tips: Jika push ditolak karena riwayat commit berbeda, jalankan: git push -u origin main --force-with-lease
 pause
 exit /b 1

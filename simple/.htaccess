@@ -15,9 +15,8 @@ Options -Indexes -MultiViews
     RewriteEngine On
 
     # 1. Blokir total akses manual browser ke path internal (404 Not Found)
-    RewriteCond %{THE_REQUEST} \s/+[^\s]*/(?:app|includes|partials|data|auth|views|sections|actions)/ [NC,OR]
-    RewriteCond %{THE_REQUEST} \s/+[^\s]*/api/[^\s]+\.php [NC,OR]
-    RewriteCond %{THE_REQUEST} \s/+[^\s]*/assets/(?:json|class|page|post|admin)/ [NC]
+    RewriteCond %{THE_REQUEST} \s/+[^\s]*/(?:app|includes|partials|auth)/ [NC,OR]
+    RewriteCond %{THE_REQUEST} \s/+[^\s]*/api/[^\s]+\.php [NC]
     RewriteRule ^ - [R=404,L]
 
     # 2. Arahkan akses lama login.php -> login (URL bersih)

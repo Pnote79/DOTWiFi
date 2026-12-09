@@ -14,6 +14,11 @@ error_reporting(E_ALL);
 ini_set('display_errors', '0');
 date_default_timezone_set('Asia/Jakarta');
 
+// Kompresi GZIP otomatis agar seluruh halaman & API panel muat 70-85% lebih ringan
+if (extension_loaded('zlib') && !ini_get('zlib.output_compression') && !headers_sent()) {
+    ob_start('ob_gzhandler');
+}
+
 define('DOIT_ROUTER', true);
 
 // Hitung BASE_URL langsung dari SCRIPT_NAME agar tahan symlink & variasi DOCUMENT_ROOT

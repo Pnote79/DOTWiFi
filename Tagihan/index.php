@@ -46,11 +46,11 @@ if (extension_loaded('zlib') && !ini_get('zlib.output_compression') && !headers_
 header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: no-cache, must-revalidate');
 
-$assetVer = (string) max(
-    (int) (@filemtime($rootDir . '/assets/frontend/js/portal.js') ?: 0),
-    (int) (@filemtime($rootDir . '/assets/frontend/css/portal.css') ?: 0),
-    1
-);
+$viewPath = is_file($rootDir . '/views/index.html')
+    ? $rootDir . '/views/index.html'
+    : $rootDir . '/index.html';
+
+$assetVer = (string) (@filemtime($viewPath) ?: 1);
 
 $scriptName = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? '/Tagihan/index.php'));
 $tagihanDir = rtrim(str_replace('\\', '/', dirname($scriptName)), '/');
@@ -67,9 +67,6 @@ $configScript = '<script>window.APP_CONFIG = '
     . ';</script>';
 
 /* 3) Render view frontend */
-$viewPath = is_file($rootDir . '/views/index.html')
-    ? $rootDir . '/views/index.html'
-    : $rootDir . '/index.html';
 
 $html = file_get_contents($viewPath);
 if ($html === false) {
