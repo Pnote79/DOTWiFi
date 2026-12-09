@@ -29,18 +29,32 @@ if (!headers_sent()) {
     header_remove('X-Powered-By');
 }
 
-if (session_status() !== PHP_SESSION_ACTIVE) {
-    session_start();
+if (session_status() !== PHP_SESSION_ACTIVE && !headers_sent()) {
+    $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+    session_start([
+        'cookie_httponly' => true,
+        'cookie_samesite' => 'Lax',
+        'cookie_secure'   => $isHttps,
+        'use_strict_mode' => true,
+    ]);
 }
 
 require_once __DIR__ . '/db/install_guard.php';
-require_once __DIR__ . '/shop/qris_helper.php';
+if (is_file(__DIR__ . '/shop/qris_helper.php')) {
+    require_once __DIR__ . '/shop/qris_helper.php';
+}
 
 const INST_CONFIG_SEAL = '3c5e89994d72e5850b25f76ea2e169aac3b2de3f88750e7b9479e36105900b86';
 
-$lockFile     = __DIR__ . '/storage/.installed.lock';
-$isLocked     = is_file($lockFile);
-$needsInstall = !$isLocked && doitNeedsInstall();
+$lockFile  = __DIR__ . '/storage/.installed.lock';
+$dbMissing = doitNeedsInstall();
+if ($dbMissing && is_file($lockFile)) {
+    // Jika database dihapus untuk instalasi ulang, bersihkan file lock basi agar tidak redirect loop
+    @unlink($lockFile);
+}
+$isLocked     = !$dbMissing && is_file($lockFile);
+$needsInstall = $dbMissing;
 $isAdminSess  = (($_SESSION['role'] ?? '') === 'admin');
 $isDemo       = !$needsInstall && $isAdminSess && isset($_GET['demo']) && (string) $_GET['demo'] === '1';
 
@@ -56,7 +70,17 @@ if (!$needsInstall && !$isDemo) {
 
 $coffeeCfg = is_file(__DIR__ . '/config/installer-coffee.php')
     ? (require __DIR__ . '/config/installer-coffee.php')
-    : [];
+    : [
+        'merchant_name' => 'KWHotspot',
+        'qris_static'   => '',
+        'verify_url'    => 'https://info.kwhotspot.online/shop/coffee_check.php',
+        'min_amount'    => 20000,
+        'max_amount'    => 50000,
+        'ttl_seconds'   => 1800,
+    ];
+if (!is_array($coffeeCfg)) {
+    $coffeeCfg = [];
+}
 
 $merchantName = (string) ($coffeeCfg['merchant_name'] ?? 'KWHotspot');
 $qrisStatic   = ''; // Selalu ambil LIVE dari database server pusat info.kwhotspot.online
@@ -109,7 +133,7 @@ function instEsc(mixed $v): string
     return htmlspecialchars((string) ($v ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
-function instJson(array $payload, int $status = 200): never
+function instJson(array $payload, int $status = 200): void
 {
     http_response_code($status);
     header('Content-Type: application/json; charset=utf-8');
@@ -123,7 +147,7 @@ function instJson(array $payload, int $status = 200): never
  *
  * @return array{ok:bool, code:int, json:?array, error:string}
  */
-function instHttpGetJson(string $url, int $timeout = 8): array
+function instHttpGetJson(string $url, int $timeout = 10): array
 {
     $resp     = false;
     $httpCode = 0;
@@ -132,19 +156,16 @@ function instHttpGetJson(string $url, int $timeout = 8): array
     if (function_exists('curl_init')) {
         $ch = curl_init($url);
         if ($ch !== false) {
-            $opts = [
+            curl_setopt_array($ch, [
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_FOLLOWLOCATION => true,
-                CURLOPT_CONNECTTIMEOUT => 5,
+                CURLOPT_MAXREDIRS      => 5,
+                CURLOPT_CONNECTTIMEOUT => 6,
                 CURLOPT_TIMEOUT        => $timeout,
                 CURLOPT_SSL_VERIFYPEER => false,
                 CURLOPT_SSL_VERIFYHOST => 0,
                 CURLOPT_HTTPHEADER     => ['Accept: application/json', 'User-Agent: DOiTWiFi-Installer/2.0'],
-            ];
-            if (defined('CURL_IPRESOLVE_V4')) {
-                $opts[CURLOPT_IPRESOLVE] = CURL_IPRESOLVE_V4;
-            }
-            curl_setopt_array($ch, $opts);
+            ]);
             $resp     = curl_exec($ch);
             $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
             if ($resp === false) {
@@ -154,14 +175,21 @@ function instHttpGetJson(string $url, int $timeout = 8): array
         }
     }
 
-    if ($resp === false) {
+    if ($resp === false || $resp === '') {
         $ctx = stream_context_create([
-            'http' => ['timeout' => $timeout, 'ignore_errors' => true, 'header' => "Accept: application/json\r\n"],
+            'http' => [
+                'timeout'       => $timeout,
+                'ignore_errors' => true,
+                'header'        => "Accept: application/json\r\nUser-Agent: DOiTWiFi-Installer/2.0\r\n",
+            ],
             'ssl'  => ['verify_peer' => false, 'verify_peer_name' => false],
         ]);
-        $resp = @file_get_contents($url, false, $ctx);
-        if (isset($http_response_header[0]) && preg_match('#\s(\d{3})\s#', (string) $http_response_header[0], $m)) {
-            $httpCode = (int) $m[1];
+        $fgc = @file_get_contents($url, false, $ctx);
+        if (is_string($fgc) && $fgc !== '') {
+            $resp = $fgc;
+            if (isset($http_response_header[0]) && preg_match('#\s(\d{3})\s#', (string) $http_response_header[0], $m)) {
+                $httpCode = (int) $m[1];
+            }
         }
     }
 
@@ -327,7 +355,7 @@ function instBuildDatabases(array $form): array
 {
     $storageDir = __DIR__ . '/storage';
     $lockFile   = $storageDir . '/.installed.lock';
-    if (is_file($lockFile) || !doitNeedsInstall()) {
+    if (!doitNeedsInstall()) {
         throw new RuntimeException('Sistem sudah terpasang dan terkunci. Tidak dapat menimpa instalasi aktif.');
     }
     if (!is_dir($storageDir) && !mkdir($storageDir, 0750, true)) {
@@ -810,14 +838,21 @@ if ($action === 'demo_simulate_paid' && $isDemo && $isAdminSess) {
         instJson(['ok' => false, 'message' => 'Token keamanan tidak valid.'], 403);
     }
     $coffee = instInitCoffeeSession($qrisStatic, $minAmount, $maxAmount, $ttlSeconds, $verifyUrl, $merchantName, false);
+    $amt    = max($minAmount, (int) ($coffee['amount'] ?? 25000));
     $paidAt = date('Y-m-d H:i:s');
-    $_SESSION['install_coffee']['paid']    = true;
-    $_SESSION['install_coffee']['paid_at'] = $paidAt;
-    $_SESSION['install_coffee']['proof']   = instSignCoffeeProof((int) $coffee['amount'], $paidAt, $verifyUrl);
+    $_SESSION['install_coffee'] = array_merge($coffee, [
+        'token'      => (string) ($coffee['token'] ?: ('DEMO-' . date('His'))),
+        'amount'     => $amt,
+        'qr_string'  => (string) ($coffee['qr_string'] ?: 'DEMO-QRIS'),
+        'source'     => 'remote',
+        'paid'       => true,
+        'paid_at'    => $paidAt,
+        'proof'      => instSignCoffeeProof($amt, $paidAt, $verifyUrl),
+    ]);
     instJson([
         'ok'      => true,
         'paid'    => true,
-        'amount'  => (int) $coffee['amount'],
+        'amount'  => $amt,
         'paid_at' => $paidAt,
     ]);
 }

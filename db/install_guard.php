@@ -42,7 +42,7 @@ if (!function_exists('doitNeedsInstall')) {
 }
 
 if (!function_exists('doitRedirectToInstaller')) {
-    function doitRedirectToInstaller(string $basePrefix = ''): never
+    function doitRedirectToInstaller(string $basePrefix = ''): void
     {
         $prefix = rtrim(str_replace('\\', '/', $basePrefix), '/');
         $target = ($prefix === '' || $prefix === '.')
