@@ -48,6 +48,15 @@ function tdEsc(mixed $v): string
 {
     return htmlspecialchars((string) ($v ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
+
+$tkMedia = ['favicon' => '', 'logo' => ''];
+try {
+    require_once dirname(__DIR__, 3) . '/db/media.php';
+    $tkRoot  = defined('ROOT_URL') ? rtrim((string) ROOT_URL, '/') : '';
+    $tkMedia = mediaPublicConfig($tkRoot);
+} catch (Throwable) {
+    $tkMedia = ['favicon' => '', 'logo' => ''];
+}
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -56,6 +65,9 @@ function tdEsc(mixed $v): string
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="robots" content="noindex, nofollow">
     <title>Dashboard Teknisi — <?= tdEsc($brandPlain) ?></title>
+    <?php if (!empty($tkMedia['favicon'])): ?>
+    <link rel="icon" href="<?= tdEsc((string) $tkMedia['favicon']) ?>">
+    <?php endif; ?>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
     <link rel="stylesheet" href="<?= tdEsc(backend_asset('css/netmap.css')) ?>">
     <style>
@@ -314,6 +326,9 @@ function tdEsc(mixed $v): string
 
 <header class="tk-header">
     <div class="tk-brand">
+        <?php if (!empty($tkMedia['logo'])): ?>
+            <img src="<?= tdEsc((string) $tkMedia['logo']) ?>" alt="<?= tdEsc($brandPlain) ?>" style="width:30px;height:30px;object-fit:contain;border-radius:8px;background:#fff;padding:2px;">
+        <?php endif; ?>
         <div class="tk-brand-logo"><span class="a"><?= tdEsc($brandDn) ?></span><span class="b"><?= tdEsc($brandNs) ?></span></div>
         <span class="tk-role-pill">🛠️ TEKNISI · <?= tdEsc(strtoupper($username)) ?></span>
     </div>

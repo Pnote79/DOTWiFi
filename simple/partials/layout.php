@@ -56,6 +56,18 @@ try {
 } catch (Throwable) {
     $sidebarAgendaOpen = 0;
 }
+
+$panelMedia = ['favicon' => '', 'logo' => ''];
+try {
+    require_once dirname(__DIR__, 2) . '/db/media.php';
+    $panelMedia = mediaPublicConfig($rootUrl);
+} catch (Throwable) {
+    $panelMedia = ['favicon' => '', 'logo' => ''];
+}
+$faviconUrl = ($panelMedia['favicon'] ?? '') !== ''
+    ? (string) $panelMedia['favicon']
+    : 'https://cdn-icons-png.flaticon.com/512/2171/2171148.png';
+$brandLogoUrl = (string) ($panelMedia['logo'] ?? '');
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -63,7 +75,7 @@ try {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= htmlspecialchars(trim($dn . $ns) . ' - ' . $pageTitle, ENT_QUOTES, 'UTF-8') ?></title>
-    <link rel="icon" href="https://cdn-icons-png.flaticon.com/512/2171/2171148.png" type="image/png">
+    <link rel="icon" href="<?= htmlspecialchars($faviconUrl, ENT_QUOTES, 'UTF-8') ?>">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css">
     <link rel="stylesheet" href="<?= htmlspecialchars($backendCssUrl, ENT_QUOTES, 'UTF-8') ?>">
@@ -83,11 +95,15 @@ try {
 <div id="sidebar-wrapper">
     <div class="sidebar-header">
         <div class="text-center p-4">
-            <svg xmlns="http://www.w3.org/2000/svg" width="35" height="35" fill="#1abc9c" viewBox="0 0 16 16">
-                <path d="M5.525 3.025a3.5 3.5 0 0 1 4.95 0 .5.5 0 1 0 .707-.707 4.5 4.5 0 0 0-6.364 0 .5.5 0 0 0 .707.707Z"/>
-                <path d="M8 7a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z"/>
-                <path d="M0 13a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H1a1 1 0 0 1-1-1v-2Z"/>
-            </svg>
+            <?php if ($brandLogoUrl !== ''): ?>
+                <img src="<?= htmlspecialchars($brandLogoUrl, ENT_QUOTES, 'UTF-8') ?>" alt="<?= htmlspecialchars(trim($dn . $ns), ENT_QUOTES, 'UTF-8') ?>" style="width:46px;height:46px;object-fit:contain;border-radius:10px;">
+            <?php else: ?>
+                <svg xmlns="http://www.w3.org/2000/svg" width="35" height="35" fill="#1abc9c" viewBox="0 0 16 16">
+                    <path d="M5.525 3.025a3.5 3.5 0 0 1 4.95 0 .5.5 0 1 0 .707-.707 4.5 4.5 0 0 0-6.364 0 .5.5 0 0 0 .707.707Z"/>
+                    <path d="M8 7a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z"/>
+                    <path d="M0 13a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H1a1 1 0 0 1-1-1v-2Z"/>
+                </svg>
+            <?php endif; ?>
             <div class="mt-2 h5">
                 <span style="font-weight:bold; color:#e74c3c;"><?= htmlspecialchars($dn, ENT_QUOTES, 'UTF-8') ?></span><span style="font-weight:bold; color:#f1c40f;"><?= htmlspecialchars($ns, ENT_QUOTES, 'UTF-8') ?></span>
             </div>
@@ -151,6 +167,9 @@ try {
             </li>
             <li class="nav-item">
                 <a class="nav-link" href="<?= URL_ADMIN_TEKNISI ?>">🛠️ Teknisi</a>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link" href="<?= URL_MEDIA ?>">🖼️ Media &amp; Banner</a>
             </li>
             <li class="nav-item">
                 <a class="nav-link" href="<?= URL_SETTINGS ?>">⚙️ Settings</a>

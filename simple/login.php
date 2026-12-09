@@ -79,6 +79,17 @@ $errorText = $errorMessages[$errorCode] ?? null;
 $rootUrl = defined('ROOT_URL') ? rtrim((string) ROOT_URL, '/') : '';
 $cssVer  = (string) (@filemtime(__DIR__ . '/../assets/backend/css/panel.css') ?: 1);
 $cssUrl  = $rootUrl . '/assets/backend/css/panel.css?v=' . $cssVer;
+
+$loginMedia = ['favicon' => '', 'logo' => '', 'login_bg' => ''];
+try {
+    require_once dirname(__DIR__) . '/db/media.php';
+    $loginMedia = mediaPublicConfig($rootUrl);
+} catch (Throwable) {
+    $loginMedia = ['favicon' => '', 'logo' => '', 'login_bg' => ''];
+}
+$loginFavicon = (string) ($loginMedia['favicon'] ?? '');
+$loginLogo    = (string) ($loginMedia['logo'] ?? '');
+$loginBg      = (string) ($loginMedia['login_bg'] ?? '');
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -87,7 +98,18 @@ $cssUrl  = $rootUrl . '/assets/backend/css/panel.css?v=' . $cssVer;
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
     <title><?= htmlspecialchars($brandTitle, ENT_QUOTES, 'UTF-8') ?> — Login</title>
+    <?php if ($loginFavicon !== ''): ?>
+    <link rel="icon" href="<?= htmlspecialchars($loginFavicon, ENT_QUOTES, 'UTF-8') ?>">
+    <?php endif; ?>
     <link rel="stylesheet" href="<?= htmlspecialchars($cssUrl, ENT_QUOTES, 'UTF-8') ?>">
+    <?php if ($loginBg !== ''): ?>
+    <style>
+        body.login-page {
+            background: linear-gradient(rgba(15, 23, 42, .68), rgba(15, 23, 42, .78)),
+                        url('<?= htmlspecialchars($loginBg, ENT_QUOTES, 'UTF-8') ?>') center/cover no-repeat fixed !important;
+        }
+    </style>
+    <?php endif; ?>
 </head>
 <body class="login-page">
 
@@ -99,12 +121,16 @@ $cssUrl  = $rootUrl . '/assets/backend/css/panel.css?v=' . $cssVer;
     <main class="login-card">
         <div class="login-brand">
             <div class="logo-badge" aria-hidden="true">
-                <svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
-                    <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
-                    <path d="M1.42 9a16 16 0 0 1 21.16 0"/>
-                    <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
-                    <circle cx="12" cy="20" r="1" fill="currentColor"/>
-                </svg>
+                <?php if ($loginLogo !== ''): ?>
+                    <img src="<?= htmlspecialchars($loginLogo, ENT_QUOTES, 'UTF-8') ?>" alt="<?= htmlspecialchars($brandTitle, ENT_QUOTES, 'UTF-8') ?>" style="width:36px;height:36px;object-fit:contain;border-radius:8px;">
+                <?php else: ?>
+                    <svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+                        <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
+                        <path d="M1.42 9a16 16 0 0 1 21.16 0"/>
+                        <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
+                        <circle cx="12" cy="20" r="1" fill="currentColor"/>
+                    </svg>
+                <?php endif; ?>
             </div>
             <h1>
                 <span style="color:#ff5b36;"><?= htmlspecialchars($dn, ENT_QUOTES, 'UTF-8') ?></span><span style="color:#facc15;"><?= htmlspecialchars($ns, ENT_QUOTES, 'UTF-8') ?></span>

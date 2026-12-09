@@ -57,6 +57,14 @@ $bootPayload = [
     'unread'     => $unread,
     'initialTab' => $initialTab,
 ];
+$sellerMedia = ['favicon' => '', 'logo' => ''];
+try {
+    require_once dirname(__DIR__, 3) . '/db/media.php';
+    $sellerRoot  = defined('ROOT_URL') ? rtrim((string) ROOT_URL, '/') : '';
+    $sellerMedia = mediaPublicConfig($sellerRoot);
+} catch (Throwable) {
+    $sellerMedia = ['favicon' => '', 'logo' => ''];
+}
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -65,6 +73,9 @@ $bootPayload = [
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="theme-color" content="#0f172a">
     <title>Seller Dashboard — <?= sellerEsc($brandName) ?></title>
+    <?php if (!empty($sellerMedia['favicon'])): ?>
+    <link rel="icon" href="<?= sellerEsc((string) $sellerMedia['favicon']) ?>">
+    <?php endif; ?>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
@@ -78,7 +89,13 @@ $bootPayload = [
 <header class="seller-topbar">
     <div class="topbar-inner">
         <div class="brand">
-            <div class="brand-logo">🏪</div>
+            <div class="brand-logo">
+                <?php if (!empty($sellerMedia['logo'])): ?>
+                    <img src="<?= sellerEsc((string) $sellerMedia['logo']) ?>" alt="<?= sellerEsc($brandName) ?>" style="width:100%;height:100%;object-fit:contain;border-radius:10px;">
+                <?php else: ?>
+                    🏪
+                <?php endif; ?>
+            </div>
             <div>
                 <div class="brand-name"><span class="kw"><?= sellerEsc($brandParts['dn']) ?></span><?= sellerEsc($brandParts['ns']) ?> Seller</div>
                 <div class="brand-sub">Generate Voucher Langsung · Saldo Real-Time</div>

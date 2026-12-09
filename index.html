@@ -177,6 +177,104 @@
       overflow: hidden;
     }
 
+    /* ==================== CUSTOM BANNER CAROUSEL (MEDIA STUDIO) ==================== */
+    .media-carousel {
+      position: relative;
+      border-radius: 16px;
+      overflow: hidden;
+      margin-bottom: 12px;
+      background: #0f172a;
+      box-shadow: 0 10px 24px -12px rgba(15, 23, 42, .35);
+    }
+    .media-carousel-track {
+      display: flex;
+      transition: transform .35s ease;
+    }
+    .media-slide {
+      min-width: 100%;
+      position: relative;
+      aspect-ratio: 16 / 8;
+      display: block;
+      text-decoration: none;
+      color: #ffffff;
+    }
+    .media-slide img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .media-slide-cap {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      padding: 22px 14px 10px;
+      background: linear-gradient(to top, rgba(15, 23, 42, .86), rgba(15, 23, 42, 0));
+    }
+    .media-slide-cap strong {
+      display: block;
+      font-size: 14px;
+      font-weight: 800;
+      line-height: 1.25;
+    }
+    .media-slide-cap span {
+      display: block;
+      font-size: 11.5px;
+      color: rgba(241, 245, 249, .9);
+      margin-top: 2px;
+    }
+    .media-nav-btn {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      border: 0;
+      background: rgba(15, 23, 42, .55);
+      color: #ffffff;
+      font-size: 14px;
+      font-weight: 800;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      z-index: 2;
+    }
+    .media-nav-btn.prev { left: 8px; }
+    .media-nav-btn.next { right: 8px; }
+    .media-dots {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 7px;
+      display: flex;
+      justify-content: center;
+      gap: 5px;
+      z-index: 2;
+    }
+    .media-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      border: 0;
+      padding: 0;
+      background: rgba(255, 255, 255, .45);
+      cursor: pointer;
+      transition: all .2s;
+    }
+    .media-dot.active {
+      width: 18px;
+      background: #ffffff;
+    }
+    .brand-mark img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      border-radius: 10px;
+      display: block;
+    }
+
     .promo-banner::after {
       content: "";
       position: absolute;
@@ -1103,8 +1201,11 @@
 
     <!-- ==================== MODE B: PORTAL PROMO (DI LUAR PARENT) ==================== -->
     <section class="body-pad hidden" id="view-promo">
+      <!-- CUSTOM BANNER SLIDER (DARI STUDIO MEDIA & BANNER) -->
+      <div class="media-carousel hidden" id="portal-banner-carousel"></div>
+
       <!-- HERO BANNER PROMO -->
-      <div class="promo-banner">
+      <div class="promo-banner" id="portal-hero-banner">
         <span class="promo-tag">⚡ Wi-Fi Cepat &amp; Stabil · Bayar QRIS Instan</span>
         <h1>Internet Cepat Tanpa Ribet untuk Rumah &amp; Hotspot</h1>
         <p>Beli voucher hotspot via QRIS otomatis, cek tagihan (Kwitansi / Invoice PDF), atau ajukan pasang baru Wi-Fi rumahan.</p>
@@ -2968,6 +3069,93 @@
     if (currentClientData) showIsolirView(currentClientData);
   });
 
+  // Terapkan Icon, Logo Brand & Banner Promo Kustom dari Studio Media
+  let bannerCarouselTimer = null;
+  function applyPortalMedia(mediaObj) {
+    const m = mediaObj && typeof mediaObj === 'object' ? mediaObj : (APP_CFG.media || {});
+    if (m.favicon) {
+      let fav = document.querySelector('link[rel="icon"]');
+      if (!fav) {
+        fav = document.createElement('link');
+        fav.rel = 'icon';
+        document.head.appendChild(fav);
+      }
+      fav.href = m.favicon;
+    }
+    if (m.logo) {
+      const mark = document.querySelector('.brand-mark');
+      if (mark) {
+        mark.style.background = 'transparent';
+        mark.style.boxShadow = 'none';
+        mark.innerHTML = `<img src="${escHtml(m.logo)}" alt="${escHtml(APP_CFG.brand_name || 'Logo')}">`;
+      }
+    }
+
+    const carousel = byId('portal-banner-carousel');
+    const heroBox  = byId('portal-hero-banner');
+    const banners  = Array.isArray(m.banners) ? m.banners.filter((b) => b && b.image) : [];
+    const mode     = String(m.hero_mode || 'both');
+    const autoplay = Math.max(0, Number(m.autoplay ?? 5));
+
+    clearInterval(bannerCarouselTimer);
+    if (!carousel || !heroBox) return;
+
+    if (!banners.length) {
+      carousel.classList.add('hidden');
+      heroBox.classList.remove('hidden');
+      heroBox.style.backgroundImage = '';
+      return;
+    }
+
+    if (mode === 'overlay') {
+      carousel.classList.add('hidden');
+      heroBox.classList.remove('hidden');
+      const imgUrl = String(banners[0].image).replace(/'/g, '%27');
+      heroBox.style.backgroundImage = `linear-gradient(135deg, rgba(15,23,42,.74) 0%, rgba(30,58,138,.62) 60%, rgba(37,99,235,.55) 100%), url('${imgUrl}')`;
+      heroBox.style.backgroundSize = 'cover';
+      heroBox.style.backgroundPosition = 'center';
+      return;
+    }
+
+    heroBox.style.backgroundImage = '';
+    heroBox.classList.toggle('hidden', mode === 'replace');
+    carousel.classList.remove('hidden');
+
+    let idx = 0;
+    const slidesHtml = banners.map((b) => {
+      const tagOpen  = b.link ? `<a class="media-slide" href="${escHtml(b.link)}" target="_blank" rel="noopener noreferrer">` : '<div class="media-slide">';
+      const tagClose = b.link ? '</a>' : '</div>';
+      const cap = (b.title || b.subtitle)
+        ? `<div class="media-slide-cap">${b.title ? `<strong>${escHtml(b.title)}</strong>` : ''}${b.subtitle ? `<span>${escHtml(b.subtitle)}</span>` : ''}</div>`
+        : '';
+      return `${tagOpen}<img src="${escHtml(b.image)}" alt="${escHtml(b.title || 'Banner Promo')}" loading="lazy">${cap}${tagClose}`;
+    }).join('');
+
+    const navHtml = banners.length > 1
+      ? `<button type="button" class="media-nav-btn prev" id="bnr-prev" aria-label="Sebelumnya">‹</button>
+         <button type="button" class="media-nav-btn next" id="bnr-next" aria-label="Berikutnya">›</button>
+         <div class="media-dots">${banners.map((_, i) => `<button type="button" class="media-dot ${i === 0 ? 'active' : ''}" data-bdot="${i}" aria-label="Slide ${i + 1}"></button>`).join('')}</div>`
+      : '';
+
+    carousel.innerHTML = `<div class="media-carousel-track" id="bnr-track">${slidesHtml}</div>${navHtml}`;
+
+    const track = byId('bnr-track');
+    const dots  = carousel.querySelectorAll('.media-dot');
+    const go = (next) => {
+      idx = (next + banners.length) % banners.length;
+      if (track) track.style.transform = `translateX(-${idx * 100}%)`;
+      dots.forEach((d, i) => d.classList.toggle('active', i === idx));
+    };
+
+    byId('bnr-prev')?.addEventListener('click', () => go(idx - 1));
+    byId('bnr-next')?.addEventListener('click', () => go(idx + 1));
+    dots.forEach((d) => d.addEventListener('click', () => go(Number(d.dataset.bdot) || 0)));
+
+    if (banners.length > 1 && autoplay > 0) {
+      bannerCarouselTimer = setInterval(() => go(idx + 1), autoplay * 1000);
+    }
+  }
+
   // Muat paket terbaru dari server jika belum tersedia di APP_CONFIG
   async function loadConfigFallback() {
     if (APP_CFG.paket && Array.isArray(APP_CFG.paket.hotspot) && APP_CFG.paket.hotspot.length) {
@@ -2975,6 +3163,9 @@
     }
     try {
       const cfg = await requestJson(`${API_URL}?action=config`);
+      if (cfg && cfg.media) {
+        applyPortalMedia(cfg.media);
+      }
       if (cfg && cfg.paket) {
         promoConfig = {
           qris: cfg.qris !== false,
@@ -2990,6 +3181,7 @@
     }
   }
 
+  applyPortalMedia(APP_CFG.media);
   renderPaketGrid();
   loadConfigFallback();
   detectClientIp();

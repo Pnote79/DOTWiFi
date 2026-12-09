@@ -1037,6 +1037,19 @@ function buildClientAppConfig(?string $apiUrl = null): array
         'thermal_footer' => (string) ($tplAll['vc_thermal_footer'] ?? 'Terima kasih · Selamat berselancar'),
     ];
 
+    $mediaCfg = ['favicon' => '', 'logo' => '', 'hero_mode' => 'both', 'autoplay' => 5, 'banners' => []];
+    try {
+        $mediaFile = __DIR__ . '/../db/media.php';
+        if (is_file($mediaFile)) {
+            require_once $mediaFile;
+            if (function_exists('mediaPublicConfig')) {
+                $mediaCfg = mediaPublicConfig('');
+            }
+        }
+    } catch (Throwable) {
+        // abaikan
+    }
+
     return [
         'ok'            => true,
         'api_url'       => $apiUrl ?? ($_SERVER['PHP_SELF'] ?? 'Tagihan/index.php'),
@@ -1050,6 +1063,7 @@ function buildClientAppConfig(?string $apiUrl = null): array
         'brand_ns'      => $brandNs,
         'brand_name'    => $brandName,
         'voucher_tpl'   => $voucherTpl,
+        'media'         => $mediaCfg,
         'router_name'   => defined('ROUTER_NAME') ? ROUTER_NAME : $brandName,
         'pay_targets'   => $payData['pay_targets'],
         'pay_config'    => $payData['pay_config'],
