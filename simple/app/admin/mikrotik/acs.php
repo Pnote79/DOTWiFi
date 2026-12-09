@@ -14,6 +14,7 @@ date_default_timezone_set('Asia/Jakarta');
 
 require_once __DIR__ . '/../../../includes/helpers.php';
 require_once __DIR__ . '/../../../includes/connect.php';
+require_once __DIR__ . '/../../../../db/acs_servers.php';
 
 session_ensure();
 
@@ -67,20 +68,29 @@ function normalizeAcsUrl(string $raw): array
     return ['base' => rtrim($base, '/'), 'devices' => $devices];
 }
 
-function acsHttpRequest(string $url, string $method = 'GET', ?array $jsonBody = null, int $timeout = 8): array
+function acsHttpRequest(string $url, string $method = 'GET', ?array $jsonBody = null, int $timeout = 8, array $auth = []): array
 {
+    $authHeaders = [];
+    $tok  = trim((string) ($auth['api_token'] ?? ''));
+    $usr  = trim((string) ($auth['username'] ?? ''));
+    $pwd  = (string) ($auth['password'] ?? '');
+    if ($tok !== '') {
+        $authHeaders[] = 'Authorization: Bearer ' . $tok;
+    } elseif ($usr !== '') {
+        $authHeaders[] = 'Authorization: Basic ' . base64_encode($usr . ':' . $pwd);
+    }
+
     if (function_exists('curl_init')) {
         $ch = curl_init($url);
-        $headers = ['Accept: application/json'];
+        $headers = array_merge(['Accept: application/json'], $authHeaders);
         $opts = [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_CONNECTTIMEOUT => 4,
             CURLOPT_TIMEOUT        => $timeout,
             CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_SSL_VERIFYPEER => false,
+            CURLOPT_SSL_VERIFYHOST => 0,
         ];
-        if (defined('CURL_IPRESOLVE_V4')) {
-            $opts[CURLOPT_IPRESOLVE] = CURL_IPRESOLVE_V4;
-        }
         if ($method === 'POST') {
             $opts[CURLOPT_POST] = true;
             $payload = json_encode($jsonBody ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
@@ -101,14 +111,18 @@ function acsHttpRequest(string $url, string $method = 'GET', ?array $jsonBody = 
         return ['ok' => ($code >= 200 && $code < 300), 'code' => $code, 'body' => (string) $body, 'error' => $code >= 400 ? "HTTP {$code}" : ''];
     }
 
+    $hdrStr = "Accept: application/json\r\n"
+        . ($method === 'POST' ? "Content-Type: application/json\r\n" : '')
+        . ($authHeaders ? (implode("\r\n", $authHeaders) . "\r\n") : '');
     $ctxOpts = [
         'http' => [
             'method'        => $method,
             'timeout'       => $timeout,
             'ignore_errors' => true,
-            'header'        => "Accept: application/json\r\n" . ($method === 'POST' ? "Content-Type: application/json\r\n" : ''),
+            'header'        => $hdrStr,
             'content'       => $method === 'POST' ? (string) json_encode($jsonBody ?? []) : '',
         ],
+        'ssl' => ['verify_peer' => false, 'verify_peer_name' => false],
     ];
     $body = @file_get_contents($url, false, stream_context_create($ctxOpts));
     if ($body === false) {
@@ -166,7 +180,116 @@ $csrfToken      = (string) $_SESSION['csrf_token'];
 $successMessage = null;
 $errorMessage   = null;
 
-$rawAcsUrl = defined('ACS_URL') ? trim((string) ACS_URL) : '';
+/* ---------- AJAX TES KONEKSI SERVER ACS ---------- */
+if (isset($_POST['ajax']) && $_POST['ajax'] === 'test_acs_server') {
+    header('Content-Type: application/json; charset=utf-8');
+    $postedToken = (string) ($_POST['csrf_token'] ?? '');
+    if (!hash_equals($csrfToken, $postedToken)) {
+        http_response_code(403);
+        echo json_encode(['ok' => false, 'message' => 'Token keamanan tidak valid.']);
+        exit;
+    }
+    $srvId = max(0, (int) ($_POST['server_id'] ?? 0));
+    $urlIn = trim((string) ($_POST['url'] ?? ''));
+    $auth  = [
+        'username'  => trim((string) ($_POST['username'] ?? '')),
+        'password'  => (string) ($_POST['password'] ?? ''),
+        'api_token' => trim((string) ($_POST['api_token'] ?? '')),
+    ];
+    if ($srvId > 0) {
+        $srvRow = acsServersFind($srvId);
+        if ($srvRow !== null) {
+            if ($urlIn === '') $urlIn = (string) $srvRow['url'];
+            if ($auth['username'] === '') $auth['username'] = (string) ($srvRow['username'] ?? '');
+            if ($auth['password'] === '') $auth['password'] = (string) ($srvRow['password'] ?? '');
+            if ($auth['api_token'] === '') $auth['api_token'] = (string) ($srvRow['api_token'] ?? '');
+        }
+    }
+    $ep = normalizeAcsUrl($urlIn);
+    if ($ep['devices'] === '') {
+        echo json_encode(['ok' => false, 'message' => 'URL Server ACS belum diisi.']);
+        exit;
+    }
+    $t0  = microtime(true);
+    $res = acsHttpRequest($ep['devices'] . '?limit=1&projection=_id', 'GET', null, 6, $auth);
+    $ms  = (int) round((microtime(true) - $t0) * 1000);
+    if ($res['ok']) {
+        $arr = json_decode($res['body'], true);
+        if (is_array($arr)) {
+            echo json_encode([
+                'ok'      => true,
+                'message' => "Terhubung ke GenieACS ({$ms} ms · HTTP {$res['code']})",
+            ], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        echo json_encode([
+            'ok'      => false,
+            'message' => "Server merespons HTTP {$res['code']} ({$ms} ms) tetapi bukan JSON GenieACS NBI (cek port 7557).",
+        ], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    echo json_encode([
+        'ok'      => false,
+        'message' => 'Gagal terhubung (' . ($res['error'] ?: 'timeout') . ", {$ms} ms).",
+    ], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+/* ---------- AKSI POST: KELOLA SERVER ACS & PERINTAH CPE ---------- */
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $postedToken = (string) ($_POST['csrf_token'] ?? '');
+    $action      = trim((string) ($_POST['action'] ?? ''));
+
+    if (!hash_equals($csrfToken, $postedToken)) {
+        $errorMessage = 'Token keamanan tidak valid. Muat ulang halaman lalu coba lagi.';
+    } elseif ($action === 'save_acs_server') {
+        try {
+            acsServersSave([
+                'id'         => (int) ($_POST['server_id'] ?? 0),
+                'name'       => (string) ($_POST['server_name'] ?? ''),
+                'url'        => (string) ($_POST['server_url'] ?? ''),
+                'username'   => (string) ($_POST['server_user'] ?? ''),
+                'password'   => (string) ($_POST['server_pass'] ?? ''),
+                'api_token'  => (string) ($_POST['server_token'] ?? ''),
+                'notes'      => (string) ($_POST['server_notes'] ?? ''),
+                'is_active'  => !empty($_POST['server_active']),
+                'clear_auth' => !empty($_POST['clear_auth']),
+            ]);
+            $successMessage = ((int) ($_POST['server_id'] ?? 0) > 0)
+                ? 'Server ACS berhasil diperbarui.'
+                : 'Server ACS baru berhasil ditambahkan.';
+        } catch (Throwable $e) {
+            $errorMessage = $e->getMessage();
+        }
+    } elseif ($action === 'activate_acs_server') {
+        try {
+            $srv = acsServersSetActive((int) ($_POST['server_id'] ?? 0));
+            $successMessage = 'Server ACS aktif diganti ke "' . $srv['name'] . '".';
+        } catch (Throwable $e) {
+            $errorMessage = $e->getMessage();
+        }
+    } elseif ($action === 'delete_acs_server') {
+        try {
+            acsServersDelete((int) ($_POST['server_id'] ?? 0));
+            $successMessage = 'Server ACS berhasil dihapus.';
+        } catch (Throwable $e) {
+            $errorMessage = $e->getMessage();
+        }
+    }
+}
+
+$acsServers  = acsServersList();
+$activeAcs   = acsServersGetActive();
+$acsAuth     = is_array($activeAcs) ? [
+    'username'  => (string) ($activeAcs['username'] ?? ''),
+    'password'  => (string) ($activeAcs['password'] ?? ''),
+    'api_token' => (string) ($activeAcs['api_token'] ?? ''),
+] : [];
+
+$rawAcsUrl = is_array($activeAcs) ? trim((string) ($activeAcs['url'] ?? '')) : '';
+if ($rawAcsUrl === '' && defined('ACS_URL')) {
+    $rawAcsUrl = trim((string) ACS_URL);
+}
 if ($rawAcsUrl === '' && function_exists('setting')) {
     $rawAcsUrl = trim((string) setting('acs_url', ''));
 }
@@ -182,54 +305,56 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $postedToken = (string) ($_POST['csrf_token'] ?? '');
     $action      = trim((string) ($_POST['action'] ?? ''));
 
-    if (!hash_equals($csrfToken, $postedToken)) {
-        $errorMessage = 'Token keamanan tidak valid. Muat ulang halaman lalu coba lagi.';
-    } elseif ($acsEndpoints['base'] === '') {
-        $errorMessage = 'URL GenieACS belum dikonfigurasi di Pengaturan.';
-    } elseif (in_array($action, ['summon', 'reboot', 'set_wifi'], true)) {
-        $deviceId = trim((string) ($_POST['device_id'] ?? ''));
-        if ($deviceId === '') {
-            $errorMessage = 'ID perangkat CPE tidak valid.';
+    if (in_array($action, ['summon', 'reboot', 'set_wifi'], true)) {
+        if (!hash_equals($csrfToken, $postedToken)) {
+            $errorMessage = 'Token keamanan tidak valid. Muat ulang halaman lalu coba lagi.';
+        } elseif ($acsEndpoints['base'] === '') {
+            $errorMessage = 'URL Server ACS belum dikonfigurasi. Klik "+ Server ACS" untuk menambahkan.';
         } else {
-            $taskUrl = $acsEndpoints['base'] . '/devices/' . rawurlencode($deviceId) . '/tasks?connection_request';
-            $payload = null;
-            $okLabel = '';
+            $deviceId = trim((string) ($_POST['device_id'] ?? ''));
+            if ($deviceId === '') {
+                $errorMessage = 'ID perangkat CPE tidak valid.';
+            } else {
+                $taskUrl = $acsEndpoints['base'] . '/devices/' . rawurlencode($deviceId) . '/tasks?connection_request';
+                $payload = null;
+                $okLabel = '';
 
-            if ($action === 'summon') {
-                $payload = ['name' => 'refreshObject', 'objectName' => ''];
-                $okLabel = "Perintah Summon/Refresh dikirim ke {$deviceId}.";
-            } elseif ($action === 'reboot') {
-                $payload = ['name' => 'reboot'];
-                $okLabel = "Perintah Reboot dikirim ke {$deviceId}.";
-            } elseif ($action === 'set_wifi') {
-                $newSsid = trim((string) ($_POST['ssid'] ?? ''));
-                $newPass = trim((string) ($_POST['wifi_pass'] ?? ''));
-                if ($newSsid === '') {
-                    $errorMessage = 'Nama SSID Wi-Fi tidak boleh kosong.';
-                } elseif ($newPass !== '' && strlen($newPass) < 8) {
-                    $errorMessage = 'Password Wi-Fi minimal 8 karakter (atau kosongkan jika tidak diubah).';
-                } else {
-                    $params = [
-                        ['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.SSID', $newSsid, 'xsd:string'],
-                    ];
-                    if ($newPass !== '') {
-                        $params[] = ['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase', $newPass, 'xsd:string'];
-                        $params[] = ['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.KeyPassphrase', $newPass, 'xsd:string'];
+                if ($action === 'summon') {
+                    $payload = ['name' => 'refreshObject', 'objectName' => ''];
+                    $okLabel = "Perintah Summon/Refresh dikirim ke {$deviceId}.";
+                } elseif ($action === 'reboot') {
+                    $payload = ['name' => 'reboot'];
+                    $okLabel = "Perintah Reboot dikirim ke {$deviceId}.";
+                } elseif ($action === 'set_wifi') {
+                    $newSsid = trim((string) ($_POST['ssid'] ?? ''));
+                    $newPass = trim((string) ($_POST['wifi_pass'] ?? ''));
+                    if ($newSsid === '') {
+                        $errorMessage = 'Nama SSID Wi-Fi tidak boleh kosong.';
+                    } elseif ($newPass !== '' && strlen($newPass) < 8) {
+                        $errorMessage = 'Password Wi-Fi minimal 8 karakter (atau kosongkan jika tidak diubah).';
+                    } else {
+                        $params = [
+                            ['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.SSID', $newSsid, 'xsd:string'],
+                        ];
+                        if ($newPass !== '') {
+                            $params[] = ['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase', $newPass, 'xsd:string'];
+                            $params[] = ['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.KeyPassphrase', $newPass, 'xsd:string'];
+                        }
+                        $payload = [
+                            'name'            => 'setParameterValues',
+                            'parameterValues' => $params,
+                        ];
+                        $okLabel = "Pembaruan Wi-Fi ({$newSsid}) dikirim ke {$deviceId}.";
                     }
-                    $payload = [
-                        'name'            => 'setParameterValues',
-                        'parameterValues' => $params,
-                    ];
-                    $okLabel = "Pembaruan Wi-Fi ({$newSsid}) dikirim ke {$deviceId}.";
                 }
-            }
 
-            if ($payload !== null) {
-                $resp = acsHttpRequest($taskUrl, 'POST', $payload, 8);
-                if ($resp['ok'] || $resp['code'] === 202) {
-                    $successMessage = $okLabel . ($resp['code'] === 202 ? ' (Antrean: CPE sedang offline/sibuk)' : '');
-                } else {
-                    $errorMessage = 'Gagal mengirim perintah ke ACS: ' . ($resp['error'] ?: 'HTTP ' . $resp['code']);
+                if ($payload !== null) {
+                    $resp = acsHttpRequest($taskUrl, 'POST', $payload, 8, $acsAuth);
+                    if ($resp['ok'] || $resp['code'] === 202) {
+                        $successMessage = $okLabel . ($resp['code'] === 202 ? ' (Antrean: CPE sedang offline/sibuk)' : '');
+                    } else {
+                        $errorMessage = 'Gagal mengirim perintah ke ACS: ' . ($resp['error'] ?: 'HTTP ' . $resp['code']);
+                    }
                 }
             }
         }
@@ -246,7 +371,7 @@ $stats   = [
 ];
 
 if ($acsEndpoints['devices'] === '') {
-    $errorMessage = $errorMessage ?? 'URL Server GenieACS belum diisi. Atur URL ACS (mis. http://IP:7557/devices) di menu Settings.';
+    $errorMessage = $errorMessage ?? 'Server GenieACS belum ditambahkan. Klik tombol "➕ Server ACS" di kanan atas untuk menambahkan server.';
 } else {
     $projection = implode(',', [
         '_id',
@@ -264,7 +389,7 @@ if ($acsEndpoints['devices'] === '') {
     ]);
 
     $queryUrl = $acsEndpoints['devices'] . '?projection=' . urlencode($projection);
-    $res      = acsHttpRequest($queryUrl, 'GET', null, 8);
+    $res      = acsHttpRequest($queryUrl, 'GET', null, 8, $acsAuth);
 
     if (!$res['ok']) {
         $errorMessage = $errorMessage ?? ('Koneksi ke GenieACS gagal (' . ($res['error'] ?: 'timeout') . '). URL: ' . $acsEndpoints['devices']);
@@ -376,11 +501,12 @@ include __DIR__ . '/../../../partials/layout.php';
 <header class="mk-topbar">
     <div class="mk-title-group">
         <h1>🛰️ ACS / CPE Manager</h1>
-        <span class="mk-router-chip" title="<?= acsEsc($acsEndpoints['base'] ?: 'Belum dikonfigurasi') ?>">
-            🔗 <?= acsEsc($acsEndpoints['base'] ?: 'ACS Belum Diatur') ?>
-        </span>
+        <button type="button" class="mk-router-chip" onclick="openAcsServersModal()" title="Klik untuk ganti / tambah Server ACS" style="cursor:pointer;border:1px solid rgba(59,130,246,.35);">
+            🔗 <?= acsEsc(is_array($activeAcs) ? ($activeAcs['name'] . ' · ' . $acsEndpoints['base']) : ($acsEndpoints['base'] ?: 'Belum Ada Server ACS')) ?> ▾
+        </button>
     </div>
     <div class="mk-nav-pills">
+        <button type="button" class="mk-pill" onclick="openAcsServersModal(true)" style="background:#2563eb;color:#fff;border-color:#2563eb;">➕ Server ACS (<?= count($acsServers) ?>)</button>
         <a href="<?= acsEsc(URL_PPPOE) ?>" class="mk-pill">🌐 PPPoE</a>
         <a href="<?= acsEsc(URL_STATIC_AP) ?>" class="mk-pill">📡 Static / AP</a>
         <a href="<?= acsEsc(URL_ACS) ?>" class="mk-pill active">🛰️ ACS</a>
@@ -390,6 +516,24 @@ include __DIR__ . '/../../../partials/layout.php';
 </header>
 
 <div class="mk-wrap">
+    <?php if (count($acsServers) > 1): ?>
+        <div class="d-flex flex-wrap align-items-center mb-3" style="gap:6px;">
+            <span style="font-size:12px;font-weight:800;color:var(--mk-muted);">🛰️ Server ACS:</span>
+            <?php foreach ($acsServers as $srv):
+                $isAct = ((int) ($srv['is_active'] ?? 0)) === 1;
+            ?>
+                <form method="post" class="d-inline">
+                    <input type="hidden" name="csrf_token" value="<?= acsEsc($csrfToken) ?>">
+                    <input type="hidden" name="action" value="activate_acs_server">
+                    <input type="hidden" name="server_id" value="<?= (int) $srv['id'] ?>">
+                    <button type="submit" class="mk-pill <?= $isAct ? 'active' : '' ?>" title="<?= acsEsc((string) $srv['url']) ?>">
+                        <?= $isAct ? '● ' : '' ?><?= acsEsc((string) $srv['name']) ?>
+                    </button>
+                </form>
+            <?php endforeach; ?>
+        </div>
+    <?php endif; ?>
+
     <?php if ($successMessage !== null): ?>
         <div class="mk-alert success" role="alert">
             <span>✅ <?= acsEsc($successMessage) ?></span>
@@ -399,7 +543,7 @@ include __DIR__ . '/../../../partials/layout.php';
     <?php if ($errorMessage !== null): ?>
         <div class="mk-alert error" role="alert">
             <span>⚠️ <?= acsEsc($errorMessage) ?></span>
-            <a href="<?= acsEsc(URL_SETTINGS) ?>" class="mk-pill">⚙️ Pengaturan ACS</a>
+            <button type="button" class="mk-pill" onclick="openAcsServersModal(true)">➕ Kelola Server ACS</button>
         </div>
     <?php endif; ?>
 
@@ -592,9 +736,136 @@ include __DIR__ . '/../../../partials/layout.php';
     </div>
 </div>
 
+<!-- MODAL KELOLA & TAMBAH SERVER ACS -->
+<div class="modal fade" id="acsServersModal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" style="font-weight:800;font-size:1rem;">🛰️ Kelola Server ACS (GenieACS / TR-069)</h5>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Tutup" style="color:var(--mk-muted);">
+                    <span aria-hidden="true">&times;</span>
+                </button>
+            </div>
+            <div class="modal-body">
+                <!-- DAFTAR SERVER ACS TERSIMPAN -->
+                <div class="mb-3">
+                    <div class="d-flex align-items-center justify-content-between mb-2">
+                        <strong style="font-size:.82rem;text-transform:uppercase;color:var(--mk-muted);">Daftar Server Tersimpan (<?= count($acsServers) ?>)</strong>
+                        <button type="button" class="btn btn-xs btn-outline-primary" style="font-size:12px;font-weight:700;padding:3px 10px;" onclick="resetAcsServerForm()">➕ Form Tambah Baru</button>
+                    </div>
+                    <?php if (empty($acsServers)): ?>
+                        <div class="p-3 text-center rounded" style="border:1px dashed #cbd5e1;font-size:.82rem;color:var(--mk-muted);">
+                            Belum ada Server ACS tersimpan. Tambahkan server GenieACS pertama Anda di form bawah.
+                        </div>
+                    <?php else: ?>
+                        <div class="list-group">
+                            <?php foreach ($acsServers as $srv):
+                                $isAct = ((int) ($srv['is_active'] ?? 0)) === 1;
+                                $hasAuth = trim((string) ($srv['username'] ?? '')) !== '' || trim((string) ($srv['api_token'] ?? '')) !== '';
+                            ?>
+                                <div class="list-group-item d-flex flex-wrap align-items-center justify-content-between" style="gap:8px;background:transparent;border-color:rgba(148,163,184,.25);">
+                                    <div>
+                                        <div style="font-weight:800;font-size:.88rem;">
+                                            <?= acsEsc((string) $srv['name']) ?>
+                                            <?php if ($isAct): ?>
+                                                <span class="badge badge-success ml-1">AKTIF</span>
+                                            <?php endif; ?>
+                                            <?php if ($hasAuth): ?>
+                                                <span class="badge badge-info ml-1">🔒 Auth</span>
+                                            <?php endif; ?>
+                                        </div>
+                                        <div style="font-family:monospace;font-size:.76rem;color:var(--mk-muted);"><?= acsEsc((string) $srv['url']) ?></div>
+                                        <?php if (trim((string) ($srv['notes'] ?? '')) !== ''): ?>
+                                            <div style="font-size:.74rem;color:var(--mk-muted);"><?= acsEsc((string) $srv['notes']) ?></div>
+                                        <?php endif; ?>
+                                    </div>
+                                    <div class="d-flex flex-wrap" style="gap:5px;">
+                                        <?php if (!$isAct): ?>
+                                            <form method="post" class="d-inline">
+                                                <input type="hidden" name="csrf_token" value="<?= acsEsc($csrfToken) ?>">
+                                                <input type="hidden" name="action" value="activate_acs_server">
+                                                <input type="hidden" name="server_id" value="<?= (int) $srv['id'] ?>">
+                                                <button type="submit" class="btn btn-sm btn-success" style="font-size:11.5px;font-weight:700;">⚡ Pakai</button>
+                                            </form>
+                                        <?php endif; ?>
+                                        <button type="button" class="btn btn-sm btn-outline-info" style="font-size:11.5px;font-weight:700;"
+                                                onclick="testAcsServer(<?= (int) $srv['id'] ?>, this)">🔌 Tes</button>
+                                        <button type="button" class="btn btn-sm btn-outline-primary" style="font-size:11.5px;font-weight:700;"
+                                                onclick="editAcsServer(<?= (int) $srv['id'] ?>, '<?= acsEsc((string) $srv['name']) ?>', '<?= acsEsc((string) $srv['url']) ?>', '<?= acsEsc((string) ($srv['username'] ?? '')) ?>', '<?= acsEsc((string) ($srv['notes'] ?? '')) ?>', <?= $isAct ? 'true' : 'false' ?>)">✏️ Edit</button>
+                                        <form method="post" class="d-inline" onsubmit="return confirm('Hapus Server ACS ini?')">
+                                            <input type="hidden" name="csrf_token" value="<?= acsEsc($csrfToken) ?>">
+                                            <input type="hidden" name="action" value="delete_acs_server">
+                                            <input type="hidden" name="server_id" value="<?= (int) $srv['id'] ?>">
+                                            <button type="submit" class="btn btn-sm btn-outline-danger" style="font-size:11.5px;font-weight:700;">🗑️</button>
+                                        </form>
+                                    </div>
+                                </div>
+                            <?php endforeach; ?>
+                        </div>
+                    <?php endif; ?>
+                </div>
+
+                <!-- FORM TAMBAH / EDIT SERVER ACS -->
+                <form method="post" id="acsServerForm" class="p-3 rounded" style="border:1px solid rgba(148,163,184,.3);">
+                    <input type="hidden" name="csrf_token" value="<?= acsEsc($csrfToken) ?>">
+                    <input type="hidden" name="action" value="save_acs_server">
+                    <input type="hidden" name="server_id" id="acsSrvId" value="0">
+
+                    <div class="d-flex align-items-center justify-content-between mb-2">
+                        <strong id="acsFormHeading" style="font-size:.88rem;">➕ Tambah Server ACS Baru</strong>
+                        <span id="acsTestResult" style="font-size:.76rem;font-weight:700;"></span>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group col-md-5 mb-2">
+                            <label for="acsSrvName" style="font-size:.78rem;font-weight:700;">Nama Server</label>
+                            <input type="text" class="form-control form-control-sm" name="server_name" id="acsSrvName" required placeholder="Contoh: GenieACS Pusat / POP Barat">
+                        </div>
+                        <div class="form-group col-md-7 mb-2">
+                            <label for="acsSrvUrl" style="font-size:.78rem;font-weight:700;">URL NBI GenieACS</label>
+                            <input type="text" class="form-control form-control-sm" name="server_url" id="acsSrvUrl" required placeholder="Contoh: http://192.168.88.2:7557">
+                        </div>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group col-md-4 mb-2">
+                            <label for="acsSrvUser" style="font-size:.76rem;font-weight:700;">Username Basic Auth <small class="text-muted">(opsional)</small></label>
+                            <input type="text" class="form-control form-control-sm" name="server_user" id="acsSrvUser" placeholder="Kosongkan jika tanpa auth">
+                        </div>
+                        <div class="form-group col-md-4 mb-2">
+                            <label for="acsSrvPass" style="font-size:.76rem;font-weight:700;">Password Auth <small class="text-muted">(opsional)</small></label>
+                            <input type="password" class="form-control form-control-sm" name="server_pass" id="acsSrvPass" placeholder="Kosongkan jika tetap/tanpa">
+                        </div>
+                        <div class="form-group col-md-4 mb-2">
+                            <label for="acsSrvToken" style="font-size:.76rem;font-weight:700;">Bearer Token <small class="text-muted">(opsional)</small></label>
+                            <input type="password" class="form-control form-control-sm" name="server_token" id="acsSrvToken" placeholder="Opsional jika pakai proxy token">
+                        </div>
+                    </div>
+
+                    <div class="form-group mb-2">
+                        <label for="acsSrvNotes" style="font-size:.76rem;font-weight:700;">Catatan / Lokasi POP <small class="text-muted">(opsional)</small></label>
+                        <input type="text" class="form-control form-control-sm" name="server_notes" id="acsSrvNotes" placeholder="Contoh: Server OLT ZTE C320 · Port NBI 7557">
+                    </div>
+
+                    <div class="d-flex flex-wrap align-items-center justify-content-between mt-3" style="gap:8px;">
+                        <div class="custom-control custom-checkbox">
+                            <input type="checkbox" class="custom-control-input" id="acsSrvActive" name="server_active" value="1" checked>
+                            <label class="custom-control-label" for="acsSrvActive" style="font-size:.8rem;font-weight:700;">Jadikan server ACS aktif sekarang</label>
+                        </div>
+                        <div class="d-flex" style="gap:6px;">
+                            <button type="button" class="btn btn-sm btn-outline-info" style="font-weight:700;" onclick="testAcsForm(this)">🔌 Tes Koneksi</button>
+                            <button type="submit" class="btn btn-sm btn-primary" style="font-weight:700;">💾 Simpan Server ACS</button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
 </div><!-- /#main-content -->
 
-<script>window.MK_ACS_CFG = { initialFilter: <?= json_encode($initialFilter) ?> };</script>
+<script>window.MK_ACS_CFG = { initialFilter: <?= json_encode($initialFilter) ?>, csrfToken: <?= json_encode($csrfToken) ?>, acsUrl: <?= json_encode(URL_ACS) ?> };</script>
 <script src="<?= htmlspecialchars(backend_asset('js/mikrotik-acs.js'), ENT_QUOTES, 'UTF-8') ?>"></script>
 </body>
 </html>

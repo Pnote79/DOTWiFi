@@ -578,6 +578,22 @@ function instBuildDatabases(array $form): array
         $appPdo->exec('CREATE INDEX IF NOT EXISTS idx_sbl_user_created ON seller_billing_logs(user_id, created_at DESC)');
 
         $appPdo->exec("
+            CREATE TABLE IF NOT EXISTS acs_servers (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                name       TEXT NOT NULL,
+                url        TEXT NOT NULL,
+                username   TEXT NOT NULL DEFAULT '',
+                password   TEXT NOT NULL DEFAULT '',
+                api_token  TEXT NOT NULL DEFAULT '',
+                notes      TEXT NOT NULL DEFAULT '',
+                is_active  INTEGER NOT NULL DEFAULT 0,
+                created_at DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours')),
+                updated_at DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours'))
+            )
+        ");
+        $appPdo->exec('CREATE INDEX IF NOT EXISTS idx_acs_servers_active ON acs_servers(is_active, id)');
+
+        $appPdo->exec("
             CREATE TABLE IF NOT EXISTS agenda_tickets (
                 id             INTEGER PRIMARY KEY AUTOINCREMENT,
                 ticket_no      TEXT NOT NULL UNIQUE,
@@ -618,7 +634,7 @@ function instBuildDatabases(array $form): array
             ':phone' => $adminWa,
         ]);
 
-        // 1b. Router MikroTik utama (bila diisi)
+        // 1b. Router MikroTik & Server ACS utama (bila diisi)
         $mtHost   = trim((string) ($form['mt_host'] ?? ''));
         $mtPort   = max(1, min(65535, (int) ($form['mt_port'] ?? 8728)));
         $mtUser   = trim((string) ($form['mt_user'] ?? 'admin'));
@@ -626,11 +642,16 @@ function instBuildDatabases(array $form): array
         $brandDns = trim((string) ($form['hotspot_dns'] ?? 'DOiT@WiFi')) ?: 'DOiT@WiFi';
         $mtDns    = trim((string) ($form['mt_dns'] ?? 'hotspot.local')) ?: 'hotspot.local';
         $qParent  = trim((string) ($form['queue_parent'] ?? '3.PPPOE-STATIC'));
+        $acsUrl   = trim((string) ($form['acs_url'] ?? ''));
+        if ($acsUrl !== '' && !preg_match('#^https?://#i', $acsUrl)) {
+            $acsUrl = 'http://' . $acsUrl;
+        }
+        $acsUrl = rtrim($acsUrl, '/');
 
         if ($mtHost !== '') {
             $appPdo->prepare(
-                'INSERT INTO mikrotik_devices (name, host, port, username, password, hotspot_dns, mt_dns, queue_parent, is_active)
-                 VALUES (:name, :host, :port, :u, :p, :hdns, :mdns, :qp, 1)'
+                'INSERT INTO mikrotik_devices (name, host, port, username, password, hotspot_dns, mt_dns, acs_url, queue_parent, is_active)
+                 VALUES (:name, :host, :port, :u, :p, :hdns, :mdns, :acs, :qp, 1)'
             )->execute([
                 ':name' => 'Router ' . $mtHost,
                 ':host' => $mtHost,
@@ -639,7 +660,22 @@ function instBuildDatabases(array $form): array
                 ':p'    => $mtPass,
                 ':hdns' => $brandDns,
                 ':mdns' => $mtDns,
+                ':acs'  => $acsUrl,
                 ':qp'   => $qParent,
+            ]);
+        }
+
+        if ($acsUrl !== '') {
+            $nowWib = date('Y-m-d H:i:s');
+            $appPdo->prepare(
+                'INSERT INTO acs_servers (name, url, notes, is_active, created_at, updated_at)
+                 VALUES (:n, :u, :nt, 1, :c, :up)'
+            )->execute([
+                ':n'  => 'Server ACS Utama',
+                ':u'  => $acsUrl,
+                ':nt' => 'Konfigurasi awal Setup Wizard',
+                ':c'  => $nowWib,
+                ':up' => $nowWib,
             ]);
         }
 
@@ -657,6 +693,7 @@ function instBuildDatabases(array $form): array
             'qris_auto_enabled' => '1',
             'pay_qr_ttl'        => '900',
             'telegram_enabled'  => '0',
+            'acs_url'           => $acsUrl,
             'installed_at'      => date('Y-m-d H:i:s'),
         ];
         $stSet = $appPdo->prepare(
@@ -1532,9 +1569,13 @@ html, body {
                             <label for="mt_dns">DNS Login Hotspot</label>
                             <input id="mt_dns" name="mt_dns" type="text" value="<?= instEsc($_POST['mt_dns'] ?? 'hotspot.local') ?>">
                         </div>
-                        <div class="field full">
+                        <div class="field">
                             <label for="queue_parent">Queue Parent Default</label>
                             <input id="queue_parent" name="queue_parent" type="text" value="<?= instEsc($_POST['queue_parent'] ?? '3.PPPOE-STATIC') ?>">
+                        </div>
+                        <div class="field">
+                            <label for="acs_url">URL Server ACS / GenieACS (Opsional)</label>
+                            <input id="acs_url" name="acs_url" type="text" value="<?= instEsc($_POST['acs_url'] ?? '') ?>" placeholder="Contoh: http://192.168.88.2:7557">
                         </div>
                     </div>
 
