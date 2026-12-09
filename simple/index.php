@@ -65,6 +65,10 @@ if ($route === '') {
         header('Location: ' . URL_VOUCHER_GENERATE);
         exit;
     }
+    if ($role === 'teknisi') {
+        header('Location: ' . URL_TEKNISI);
+        exit;
+    }
     $route = 'login';
 }
 
@@ -103,6 +107,17 @@ if ($auth === 'seller' && !in_array($role, ['seller', 'admin'], true)) {
         http_response_code(401);
         header('Content-Type: application/json; charset=utf-8');
         echo json_encode(['ok' => false, 'message' => 'Sesi login berakhir. Silakan login kembali.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    header('Location: ' . URL_LOGIN);
+    exit;
+}
+
+if ($auth === 'teknisi' && !in_array($role, ['teknisi', 'admin'], true)) {
+    if ($isJson) {
+        http_response_code(401);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['ok' => false, 'message' => 'Akses khusus Teknisi/Admin. Silakan login kembali.'], JSON_UNESCAPED_UNICODE);
         exit;
     }
     header('Location: ' . URL_LOGIN);

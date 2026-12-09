@@ -15,6 +15,9 @@
         showAllVouchers: false,
         showAllTopups:   false,
         topups:          Array.isArray(BOOT.topups) ? BOOT.topups : [],
+        billings:        Array.isArray(BOOT.billings) ? BOOT.billings : [],
+        billResults:     [],
+        activeReceipt:   null,
         unread:          Number(BOOT.unread) || 0,
         selectedPkgId:   null,
         qty:             1,
@@ -306,20 +309,133 @@
         }
     });
 
+    function getBrandName() {
+        return String(BOOT.brand || 'KWHotspot').replace(/@+/g, '').trim() || 'KWHotspot';
+    }
+
+    function getLoginDns() {
+        const raw = String(BOOT.dns || 'hotspot.local').trim();
+        return raw.replace(/^https?:\/\//i, '').replace(/\/+$/, '') || 'hotspot.local';
+    }
+
+    function getLoginUrl() {
+        return 'http://' + getLoginDns();
+    }
+
+    function formatBrandHtml(brand) {
+        const s = String(brand || getBrandName()).trim();
+        if (s.includes('@')) {
+            const i = s.indexOf('@');
+            return `<span style="color:#ef4444;">${esc(s.slice(0, i).trim())}</span><span style="color:#ffffff;">${esc(s.slice(i + 1).trim())}</span>`;
+        }
+        if (BOOT.brand_dn) {
+            return `<span style="color:#ef4444;">${esc(BOOT.brand_dn)}</span><span style="color:#ffffff;">${esc(BOOT.brand_ns || '')}</span>`;
+        }
+        if (s.length > 3) {
+            return `<span style="color:#ef4444;">${esc(s.slice(0, 3))}</span><span style="color:#ffffff;">${esc(s.slice(3))}</span>`;
+        }
+        return `<span style="color:#ffffff;">${esc(s)}</span>`;
+    }
+
+    function currentPeriodId() {
+        const months = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+        const d = new Date();
+        return `${months[d.getMonth()]} ${d.getFullYear()}`;
+    }
+
+    function runThermalPrint(htmlContent) {
+        const area = $('thermal-print-area');
+        if (!area) return;
+        area.innerHTML = htmlContent;
+
+        let styleEl = document.getElementById('thermal-page-style');
+        if (!styleEl) {
+            styleEl = document.createElement('style');
+            styleEl.id = 'thermal-page-style';
+            document.head.appendChild(styleEl);
+        }
+        styleEl.textContent = '@media print { @page { size: 58mm auto; margin: 0; } }';
+
+        document.body.classList.remove('print-receipt', 'print-voucher');
+        document.body.classList.add('print-thermal');
+
+        const cleanup = () => {
+            document.body.classList.remove('print-thermal');
+            if (styleEl) styleEl.textContent = '';
+        };
+        window.addEventListener('afterprint', cleanup, { once: true });
+        window.print();
+        setTimeout(cleanup, 1200);
+    }
+
+    function getVoucherTpl() {
+        const vt = (BOOT.voucher_tpl && typeof BOOT.voucher_tpl === 'object') ? BOOT.voucher_tpl : {};
+        const th = (vt.theme && typeof vt.theme === 'object') ? vt.theme : {};
+        const acc = th.vc_accent || th.paid_color || '#0f172a';
+        const soft = th.vc_soft || th.paid_soft || '#f1f5f9';
+        return {
+            hd_bg:          th.hd_bg || 'linear-gradient(135deg, #0f172a 0%, #1e293b 100%)',
+            hd_text:        th.hd_text || '#ffffff',
+            hd_sub:         th.hd_sub || '#cbd5e1',
+            brand_accent:   th.brand_accent || '#ef4444',
+            vc_accent:      acc,
+            vc_soft:        soft,
+            paid_color:     acc,
+            paid_soft:      soft,
+            subtitle:       vt.subtitle || 'Voucher Wi-Fi Hotspot',
+            code_label:     vt.code_label || 'Kode Voucher',
+            footer_tip:     vt.footer_tip || 'Login Hotspot: {dns}',
+            thermal_footer: vt.thermal_footer || 'Terima kasih · Selamat berselancar'
+        };
+    }
+
+    function resolveVoucherTip(tplStr) {
+        return String(tplStr || 'Login Hotspot: {dns}')
+            .replace(/\{dns\}/g, getLoginUrl())
+            .replace(/\{brand\}/g, getBrandName());
+    }
+
+    function buildThermalVoucherBlock(v) {
+        const brand    = getBrandName();
+        const loginUrl = getLoginUrl();
+        const vt       = getVoucherTpl();
+        return `
+        <div class="th-ticket">
+            <div class="th-center th-title">${esc(brand)}</div>
+            <div class="th-center th-sub">${esc(vt.subtitle.toUpperCase())}</div>
+            <div class="th-hr"></div>
+            <div class="th-center th-lbl">${esc(vt.code_label.toUpperCase())}</div>
+            <div class="th-center th-code">${esc(v.code || '-')}</div>
+            <div class="th-hr"></div>
+            <div class="th-kv"><span>Paket</span><span>${esc(v.paket || '-')}</span></div>
+            ${v.validity ? `<div class="th-kv"><span>Aktif</span><span>${esc(v.validity)}</span></div>` : ''}
+            ${v.quota ? `<div class="th-kv"><span>Kuota</span><span>${esc(v.quota)}</span></div>` : ''}
+            ${v.price > 0 ? `<div class="th-kv"><span>Harga</span><span>${esc(rp(v.price))}</span></div>` : ''}
+            <div class="th-kv"><span>Seller</span><span>${esc(v.seller || BOOT.username || '-')}</span></div>
+            <div class="th-kv"><span>Waktu</span><span>${esc(v.time || '-')}</span></div>
+            <div class="th-hr"></div>
+            <div class="th-center th-foot">Login Hotspot:</div>
+            <div class="th-center th-url">${esc(loginUrl)}</div>
+            <div class="th-center th-sub">${esc(vt.thermal_footer)}</div>
+        </div>`;
+    }
+
     function buildWaUrl(code, pkgName, sellPrice, limitBytes) {
         const lines = [
-            `*VOUCHER KWHotspot*`,
+            `*VOUCHER ${getBrandName()}*`,
             `Kode: *${code}*`,
             `Paket: *${pkgName}*`,
             limitBytes > 0 ? `Kuota: *${limitBytes} GB*` : null,
             `Harga: *${rp(sellPrice)}*`,
-            `Login: http://${BOOT.dns}`
+            `Login: ${getLoginUrl()}`
         ].filter(Boolean).join('\n');
         return `https://wa.me/?text=${encodeURIComponent(lines)}`;
     }
 
     function showGeneratedModal(data) {
         const pkg = data.package || {};
+        const vt  = getVoucherTpl();
+        const tipText = resolveVoucherTip(vt.footer_tip);
         $('res-summary').innerHTML =
             `Berhasil membuat <b>${data.count} voucher ${esc(pkg.name)}</b> · ` +
             `Potong saldo <b>${rp(data.total_cost)}</b> · ` +
@@ -329,15 +445,18 @@
         list.innerHTML = (data.codes || []).map(code => {
             const waUrl = buildWaUrl(code, pkg.name, pkg.amount, pkg.limit_bytes);
             return `
-            <div class="ticket">
-                <div class="ticket-price">${rp(pkg.amount)}</div>
+            <div class="ticket" style="border-color:${esc(vt.vc_accent)};">
+                <div class="ticket-price" style="background:${esc(vt.hd_bg)};color:${esc(vt.hd_text)};border-right:3px solid ${esc(vt.vc_accent)};">${rp(pkg.amount)}</div>
                 <div class="ticket-body">
-                    <div class="ticket-brand">KWHotspot · ${esc(BOOT.dns)}</div>
-                    <div class="ticket-code">${esc(code)}</div>
+                    <div class="ticket-brand">
+                        <span>${esc(getBrandName())} · ${esc(vt.subtitle)}</span>
+                    </div>
+                    <div class="ticket-code" style="color:${esc(vt.vc_accent)};background:${esc(vt.vc_soft)};border:1.5px dashed ${esc(vt.vc_accent)};border-radius:10px;padding:6px 10px;text-align:center;">${esc(code)}</div>
                     <div class="ticket-info">
                         Paket: <b>${esc(pkg.name)}</b>
                         ${pkg.limit_bytes > 0 ? ` · Kuota: <b>${pkg.limit_bytes} GB</b>` : ''}
                         ${pkg.validity ? ` · Aktif: <b>${esc(pkg.validity)}</b>` : ''}
+                        <div style="font-size:10.5px;color:var(--muted);margin-top:2px;">${esc(tipText)}</div>
                     </div>
                     <div class="ticket-actions no-print">
                         <button type="button" class="btn-copy" onclick="copyText('${esc(code)}')">📋 Salin Kode</button>
@@ -367,6 +486,389 @@
         ).join('\n');
         await window.copyText(txt);
     };
+
+    window.printVoucherResult = function () {
+        document.body.classList.remove('print-receipt', 'print-thermal');
+        document.body.classList.add('print-voucher');
+        window.print();
+        setTimeout(() => document.body.classList.remove('print-voucher'), 600);
+    };
+
+    window.printVoucherThermal = function () {
+        const gen = state.lastGenerated;
+        if (!gen || !Array.isArray(gen.codes) || !gen.codes.length) {
+            showToast('Tidak ada voucher untuk dicetak thermal.', 'error');
+            return;
+        }
+        const pkg = gen.package || {};
+        const html = gen.codes.map((code, idx) => {
+            const blk = buildThermalVoucherBlock({
+                code:     code,
+                paket:    pkg.name || pkg.profile || '-',
+                validity: pkg.validity || '',
+                quota:    Number(pkg.limit_bytes) > 0 ? `${pkg.limit_bytes} GB` : '',
+                price:    Number(pkg.amount) || 0,
+                seller:   BOOT.username || '-',
+                time:     gen.created_at || new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })
+            });
+            return idx < gen.codes.length - 1 ? blk + '<div class="th-cut">- - - - - - - - - - - - - - - -</div>' : blk;
+        }).join('');
+        runThermalPrint(html);
+    };
+
+    window.printSingleVoucherThermal = function (v) {
+        if (!v || !v.voucher_code) return;
+        const html = buildThermalVoucherBlock({
+            code:     v.voucher_code,
+            paket:    v.profile_name || v.profile_code || '-',
+            validity: v.validity || '',
+            quota:    v.quota && v.quota !== '-' ? v.quota : '',
+            price:    Number(v.sell_price) || 0,
+            seller:   v.seller_name || BOOT.username || '-',
+            time:     v.generate_date || v.created_at || '-'
+        });
+        runThermalPrint(html);
+    };
+
+    /* ---------- CEK & BAYAR TAGIHAN BULANAN (POTONG SALDO) + KWITANSI ---------- */
+    function renderBillResults() {
+        const box = $('bill-results');
+        if (!box) return;
+
+        if (!state.billResults.length) {
+            box.innerHTML = '<div class="bill-empty">Pelanggan tidak ditemukan. Coba masukkan ID (mis. 015), nama, No. WA, atau IP.</div>';
+            return;
+        }
+
+        box.innerHTML = state.billResults.map((item) => {
+            const isPaid   = !!item.paid;
+            const amount   = Number(item.amount_rp) || 0;
+            const priceRp  = Number(item.price_rp) || amount;
+            const enough   = state.balance >= amount;
+            const remain   = state.balance - amount;
+            const stCls    = isPaid ? 'paid' : (item.status === 'i' ? 'isolir' : 'unpaid');
+            const stText   = isPaid ? '✅ LUNAS' : (item.status === 'i' ? '🚫 ISOLIR' : '⏳ BELUM BAYAR');
+            const qidEsc   = esc(item.queue_id);
+
+            let paySection = '';
+            if (isPaid) {
+                paySection = `
+                <div class="bill-pay-bar paid">
+                    <div class="bill-pay-note">Tagihan bulan ini sudah lunas. Jatuh tempo: <b>${esc(item.due_date || '-')}</b></div>
+                    <div class="bill-pay-btns">
+                        <button type="button" class="btn-secondary" onclick="openPaidBillReceipt('${qidEsc}')">🧾 Lihat Kwitansi</button>
+                    </div>
+                </div>`;
+            } else if (enough) {
+                paySection = `
+                <div class="bill-pay-bar">
+                    <div class="bill-pay-note">
+                        Potong Saldo: <b>${rp(amount)}</b> · Sisa Saldo: <b style="color:var(--green);">${rp(remain)}</b>
+                    </div>
+                    <div class="bill-pay-btns">
+                        <button type="button" class="btn-secondary" onclick="openPaidBillReceipt('${qidEsc}')">📄 Invoice</button>
+                        <button type="button" class="btn-pay-bill" data-pay-qid="${qidEsc}" onclick="payMonthlyBill('${qidEsc}', this)">
+                            💳 Bayar Potong Saldo (${rp(amount)})
+                        </button>
+                    </div>
+                </div>`;
+            } else {
+                paySection = `
+                <div class="bill-pay-bar danger">
+                    <div class="bill-pay-note">
+                        ⚠️ Saldo tidak mencukupi (Kurang <b>${rp(Math.abs(remain))}</b>). Saldo Anda: <b>${rp(state.balance)}</b>
+                    </div>
+                    <div class="bill-pay-btns">
+                        <button type="button" class="btn-secondary" onclick="openPaidBillReceipt('${qidEsc}')">📄 Invoice</button>
+                        <button type="button" class="btn-secondary" onclick="openDepositModal()">📥 Request Deposit</button>
+                    </div>
+                </div>`;
+            }
+
+            return `
+            <div class="bill-card">
+                <div class="bill-head">
+                    <div>
+                        <div class="bill-name">${esc(item.display_name || item.queue_name)}</div>
+                        <div class="bill-sub">
+                            ${item.customer_id ? `ID: <b>${esc(item.customer_id)}</b> · ` : ''}
+                            IP: <span class="mono">${esc(item.host || item.target || '-')}</span>
+                            ${item.phone ? ` · 📱 ${esc(item.phone)}` : ''}
+                        </div>
+                    </div>
+                    <span class="bill-status ${stCls}">${stText}</span>
+                </div>
+
+                <div class="bill-meta-grid">
+                    <div class="bill-meta">
+                        <span>Paket Bulanan</span>
+                        <strong>${rp(priceRp)}</strong>
+                    </div>
+                    <div class="bill-meta">
+                        <span>Total Tagihan</span>
+                        <strong class="${isPaid ? 'text-green' : 'text-blue'}">${rp(isPaid ? priceRp : amount)}</strong>
+                    </div>
+                    <div class="bill-meta">
+                        <span>Jatuh Tempo</span>
+                        <strong>${esc(item.due_date || '-')}</strong>
+                    </div>
+                    <div class="bill-meta">
+                        <span>Speed / Parent</span>
+                        <strong>${esc(item.max_limit || item.parent || '-')}</strong>
+                    </div>
+                </div>
+
+                ${paySection}
+            </div>`;
+        }).join('');
+    }
+
+    async function searchMonthlyBills(query) {
+        const q   = String(query || '').trim();
+        const btn = $('btn-bill-search');
+        const box = $('bill-results');
+        if (!q) {
+            showToast('Masukkan ID, nama, No. WA, atau IP pelanggan.', 'error');
+            return;
+        }
+        if (btn) { btn.disabled = true; btn.textContent = '⏳ Mencari...'; }
+        if (box) { box.innerHTML = '<div class="bill-empty">⏳ Memeriksa tagihan di MikroTik...</div>'; }
+
+        try {
+            const res  = await fetch(`${BOOT.api_url}?action=bill_search&q=${encodeURIComponent(q)}`, { cache: 'no-store' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) {
+                throw new Error(data.message || 'Gagal mencari tagihan.');
+            }
+            if (typeof data.balance === 'number') {
+                state.balance = data.balance;
+                renderHeaderStats();
+            }
+            state.billResults = Array.isArray(data.items) ? data.items : [];
+            renderBillResults();
+            if (!state.billResults.length) {
+                showToast('Data tagihan pelanggan tidak ditemukan.', 'info');
+            }
+        } catch (err) {
+            if (box) box.innerHTML = `<div class="bill-empty" style="color:var(--red);">⚠️ ${esc(err.message || 'Gagal memuat tagihan.')}</div>`;
+            showToast(err.message || 'Gagal mengecek tagihan.', 'error');
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = '🔍 Cek Tagihan'; }
+        }
+    }
+
+    if ($('bill-search-form')) {
+        $('bill-search-form').addEventListener('submit', (e) => {
+            e.preventDefault();
+            searchMonthlyBills($('bill-query')?.value || '');
+        });
+    }
+
+    window.payMonthlyBill = async function (queueId, btnEl) {
+        const item = state.billResults.find(x => String(x.queue_id) === String(queueId));
+        if (!item) return;
+
+        const amount = Number(item.amount_rp) || 0;
+        if (state.balance < amount) {
+            showToast('Saldo seller tidak mencukupi untuk membayar tagihan ini.', 'error');
+            return;
+        }
+
+        const label = item.display_name || item.queue_name;
+        if (!confirm(`Bayar tagihan ${label} sebesar ${rp(amount)} dengan potong saldo seller?`)) {
+            return;
+        }
+
+        const origText = btnEl ? btnEl.textContent : '';
+        if (btnEl) {
+            btnEl.disabled = true;
+            btnEl.textContent = '⏳ Memproses Pembayaran...';
+        }
+
+        try {
+            const res = await fetch(`${BOOT.api_url}?action=bill_pay`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-Token': BOOT.csrf
+                },
+                body: JSON.stringify({
+                    action: 'bill_pay',
+                    csrf: BOOT.csrf,
+                    queue_id: queueId
+                })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) {
+                if (typeof data.balance === 'number') {
+                    state.balance = data.balance;
+                    renderHeaderStats();
+                    renderPackages();
+                    renderBillResults();
+                }
+                throw new Error(data.message || 'Pembayaran tagihan gagal.');
+            }
+
+            state.balance  = Number(data.balance_after);
+            state.billings = Array.isArray(data.billings) ? data.billings : state.billings;
+
+            // Perbarui item di hasil pencarian agar langsung berubah ke status LUNAS
+            const rc = data.receipt || {};
+            state.billResults = state.billResults.map(x => {
+                if (String(x.queue_id) !== String(queueId)) return x;
+                return Object.assign({}, x, {
+                    paid: true,
+                    status: 'l',
+                    status_label: 'LUNAS',
+                    due_date: rc.due_date_new || x.due_date,
+                    invoice_url: rc.invoice_url || x.invoice_url,
+                    invoice_pdf: rc.invoice_pdf || x.invoice_pdf,
+                    wa_digits: rc.wa_digits || x.wa_digits,
+                    wa_msg: rc.wa_msg || x.wa_msg,
+                    receipt_no: rc.receipt_no || ''
+                });
+            });
+
+            renderHeaderStats();
+            renderPackages();
+            renderBillResults();
+            renderBillingHistory();
+
+            // Otomatis munculkan modal Kwitansi
+            window.openReceiptModal(rc);
+            showToast(data.message || 'Pembayaran berhasil! Kwitansi terbit.', 'success');
+        } catch (err) {
+            showToast(err.message || 'Gagal membayar tagihan.', 'error');
+            if (btnEl) {
+                btnEl.disabled = false;
+                btnEl.textContent = origText;
+            }
+        }
+    };
+
+    window.openPaidBillReceipt = function (queueId) {
+        const item = state.billResults.find(x => String(x.queue_id) === String(queueId));
+        if (!item) return;
+        const isPaid = !!item.paid;
+        window.openReceiptModal({
+            receipt_no:    item.receipt_no || ((isPaid ? 'KWT-' : 'INV-') + (item.customer_id || '000')),
+            display_name:  item.display_name || item.queue_name,
+            customer_name: item.queue_name,
+            customer_id:   item.customer_id || '',
+            target_ip:     item.host || item.target || '-',
+            phone:         item.phone || '',
+            amount:        isPaid ? (Number(item.price_rp) || Number(item.amount_rp) || 0) : (Number(item.amount_rp) || 0),
+            price_rp:      Number(item.price_rp) || Number(item.amount_rp) || 0,
+            paid:          isPaid,
+            due_date_new:  item.due_date || '-',
+            seller_name:   BOOT.username || '-',
+            brand:         getBrandName(),
+            created_at:    new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }),
+            invoice_url:   item.invoice_url || '',
+            invoice_pdf:   item.invoice_pdf || '',
+            wa_digits:     item.wa_digits || '',
+            wa_msg:        item.wa_msg || ''
+        });
+    };
+
+    window.openBillingLogReceipt = function (id) {
+        const row = state.billings.find(b => Number(b.id) === Number(id));
+        if (!row) return;
+        const cleanDigits = String(row.phone || '').replace(/\D+/g, '');
+        let waDigits = '';
+        if (cleanDigits.length >= 8) {
+            waDigits = cleanDigits.startsWith('0') ? ('62' + cleanDigits.slice(1)) : (cleanDigits.startsWith('62') ? cleanDigits : ('62' + cleanDigits));
+        }
+        const brand = getBrandName();
+        const waMsg = [
+            `*KWITANSI PEMBAYARAN LUNAS - ${brand}*`,
+            `No. Kwitansi: ${row.receipt_no}`,
+            `Pelanggan: ${row.customer_name}${row.customer_id ? ` (ID: ${row.customer_id})` : ''}`,
+            `Nominal: *${rp(row.amount)}*`,
+            `Status: *LUNAS*`,
+            `Jatuh Tempo Baru: ${row.due_date_new || '-'}`,
+            `Loket / Seller: ${row.seller_name || BOOT.username || '-'}`,
+            `Waktu Bayar: ${row.created_at || '-'}`,
+            '',
+            'Terima kasih atas pembayaran Anda. Layanan internet aktif.'
+        ].join('\n');
+
+        window.openReceiptModal({
+            receipt_no:     row.receipt_no,
+            display_name:   row.customer_name,
+            customer_name:  row.customer_name,
+            customer_id:    row.customer_id || '',
+            target_ip:      row.target_ip || '-',
+            phone:          row.phone || '',
+            amount:         Number(row.amount) || 0,
+            price_rp:       Number(row.amount) || 0,
+            paid:           true,
+            due_date_new:   row.due_date_new || '-',
+            seller_name:    row.seller_name || BOOT.username || '-',
+            brand:          brand,
+            created_at:     row.created_at || '-',
+            balance_after:  row.balance_after,
+            invoice_url:    row.invoice_url || '',
+            invoice_pdf:    row.invoice_pdf || '',
+            wa_digits:      waDigits,
+            wa_msg:         waMsg
+        });
+    };
+
+    window.openReceiptModal = function (rc) {
+        if (!rc) return;
+        const isPaid = rc.paid !== false;
+        state.activeReceipt = rc;
+
+        const titleEl = $('rc-modal-title');
+        if (titleEl) {
+            titleEl.textContent = isPaid
+                ? `🧾 Kwitansi Pembayaran (${rc.receipt_no || 'LUNAS'})`
+                : `📄 Invoice Tagihan (${rc.receipt_no || 'BELUM BAYAR'})`;
+        }
+
+        const balRow = $('rc-bal-row');
+        if (isPaid && (typeof rc.balance_after === 'number' || (rc.balance_after !== undefined && rc.balance_after !== null && rc.balance_after !== ''))) {
+            $('rc-balance-after').textContent = rp(rc.balance_after);
+            if (balRow) balRow.style.display = 'inline-flex';
+        } else if (balRow) {
+            balRow.style.display = 'none';
+        }
+
+        const frame = $('rc-frame');
+        const baseUrl = String(rc.invoice_url || '').trim();
+        if (frame && baseUrl) {
+            const sep = baseUrl.includes('?') ? '&' : '?';
+            frame.src = baseUrl + sep + 'embed=1';
+        } else if (frame) {
+            frame.src = 'about:blank';
+        }
+
+        window.openModal('receipt-modal');
+    };
+
+    function renderBillingHistory() {
+        const el = $('bill-history-tbody');
+        if (!el) return;
+        const rows = Array.isArray(state.billings) ? state.billings : [];
+        el.innerHTML = rows.length
+            ? rows.map(b => `
+                <tr>
+                    <td><span class="code-pill">${esc(b.receipt_no)}</span></td>
+                    <td>
+                        <b>${esc(b.customer_name)}</b>
+                        ${b.customer_id ? `<div style="font-size:10.5px;color:var(--muted);">ID: ${esc(b.customer_id)} · ${esc(b.target_ip || '-')}</div>` : ''}
+                    </td>
+                    <td style="font-weight:800;color:var(--green);white-space:nowrap;">${rp(b.amount)}</td>
+                    <td style="white-space:nowrap;">${esc(b.due_date_new || '-')}</td>
+                    <td style="color:var(--muted);white-space:nowrap;">${esc(b.created_at || '-')}</td>
+                    <td>
+                        <button type="button" class="btn-copy" onclick="openBillingLogReceipt(${Number(b.id)})">🧾 Kwitansi</button>
+                    </td>
+                </tr>`).join('')
+            : '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:16px;">Belum ada riwayat pembayaran tagihan bulanan.</td></tr>';
+    }
 
     /* ---------- TABEL RIWAYAT VOUCHER (LIVE MIKROTIK + DETAIL POPUP) ---------- */
     function getActiveVoucherList() {
@@ -402,9 +904,10 @@
 
     function buildDetailWaText(v) {
         const isUnused = v.status === 'belum_terpakai';
+        const brand    = getBrandName();
         if (isUnused) {
             return [
-                `*VOUCHER KWHotspot*`,
+                `*VOUCHER ${brand}*`,
                 `Kode: *${v.voucher_code}*`,
                 `Status: *${v.status_label}*`,
                 `Profil: *${v.profile_code}*`,
@@ -412,11 +915,11 @@
                 v.sell_price > 0 ? `Harga: *${rp(v.sell_price)}*` : null,
                 `Generate: ${v.generate_date || '-'}`,
                 `Seller: ${v.seller_name || BOOT.username || '-'}`,
-                `Login: http://${BOOT.dns || 'kw.hotspot.net'}`
+                `Login: ${getLoginUrl()}`
             ].filter(Boolean).join('\n');
         }
         return [
-            `*DETAIL VOUCHER KWHotspot*`,
+            `*DETAIL VOUCHER ${brand}*`,
             `Kode: *${v.voucher_code}*`,
             `Status: *${v.status_label}*`,
             `Profil: *${v.profile_code}*`,
@@ -428,7 +931,8 @@
             `MAC Address: ${v.mac_address || '-'}`,
             `Perangkat: ${v.device || '-'}`,
             `Kuota: ${v.quota || '-'}`,
-            `Lokasi: ${v.location || '-'}`
+            `Lokasi: ${v.location || '-'}`,
+            `Login: ${getLoginUrl()}`
         ].join('\n');
     }
 
@@ -459,6 +963,7 @@
         $('vd-btn-wa').href = `https://wa.me/?text=${encodeURIComponent(waText)}`;
         $('vd-btn-copy-code').onclick   = () => window.copyText(v.voucher_code || '');
         $('vd-btn-copy-detail').onclick = () => window.copyText(waText);
+        if ($('vd-btn-thermal')) $('vd-btn-thermal').onclick = () => window.printSingleVoucherThermal(v);
 
         window.openModal('voucher-detail-modal');
     };
@@ -701,12 +1206,18 @@
             state.stats    = data.stats || state.stats;
             state.vouchers = Array.isArray(data.vouchers) ? data.vouchers : state.vouchers;
             state.topups   = Array.isArray(data.topups) ? data.topups : state.topups;
+            state.billings = Array.isArray(data.billings) ? data.billings : state.billings;
             state.unread   = Number(data.unread) || 0;
+            if (data.voucher_tpl && typeof data.voucher_tpl === 'object') {
+                BOOT.voucher_tpl = data.voucher_tpl;
+            }
 
             renderHeaderStats();
             renderPackages();
             renderVoucherTables();
             renderTopupTable();
+            renderBillingHistory();
+            if (state.billResults.length) renderBillResults();
 
             if (state.balance > oldBal) {
                 showToast(`💰 Saldo masuk! +${rp(state.balance - oldBal)}`, 'success');
@@ -855,8 +1366,13 @@
     renderPackages();
     renderVoucherTables();
     renderTopupTable();
+    renderBillingHistory();
     window.switchTab(BOOT.initialTab || 'generate');
     window.loadMikrotikVouchers(false);
+
+    window.addEventListener('afterprint', () => {
+        document.body.classList.remove('print-receipt', 'print-voucher', 'print-thermal');
+    });
 
     setInterval(() => window.syncState(false), 15000);
 })();

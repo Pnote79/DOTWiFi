@@ -23,13 +23,14 @@
             var updateClock = function () {
                 var now = new Date();
                 timeEl.textContent = now.toLocaleDateString('id-ID', {
+                    timeZone: 'Asia/Jakarta',
                     weekday: 'long',
                     year: 'numeric',
                     month: 'long',
                     day: 'numeric',
                     hour: '2-digit',
                     minute: '2-digit'
-                });
+                }) + ' WIB';
             };
             updateClock();
             w.setInterval(updateClock, 15000);

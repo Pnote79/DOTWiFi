@@ -2,6 +2,7 @@
 declare(strict_types=1);
 ini_set('display_errors', '0');
 error_reporting(E_ALL);
+date_default_timezone_set('Asia/Jakarta');
 
 // Header CORS harus dikirim di setiap respons
 header('Access-Control-Allow-Origin: *');
@@ -212,6 +213,12 @@ try {
         jsonResponse(['ok' => false, 'message' => 'Voucher tidak ditemukan.'], 404);
     }
 
+    $mtDnsRaw  = defined('MT_DNS') ? trim((string) MT_DNS) : '';
+    $mtDnsHost = rtrim(trim((string) (preg_replace('#^https?://#i', '', $mtDnsRaw) ?? $mtDnsRaw)), '/');
+    if ($mtDnsHost === '') {
+        $mtDnsHost = 'hotspot.local';
+    }
+
     jsonResponse([
         'ok'           => true,
         'message'      => 'Voucher valid, menghubungkan ke internet...',
@@ -220,7 +227,8 @@ try {
         'paket'        => $v['paket'],
         'status'       => $v['status_label'],
         'aktif_sampai' => $v['aktif_at'],
-        'hotspot_url'  => defined('HOTSPOT_LOGIN_URL') ? HOTSPOT_LOGIN_URL : 'http://10.5.50.1/login',
+        'mt_dns'       => $mtDnsHost,
+        'hotspot_url'  => 'http://' . $mtDnsHost . '/login',
     ]);
 } catch (Throwable $e) {
     error_log('hotspot login: ' . $e->getMessage());

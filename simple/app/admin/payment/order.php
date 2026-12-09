@@ -128,7 +128,7 @@ try {
         if ($action === 'mark_paid') {
             $sets = ["status = 'paid'"];
             if (isset($cols['paid_at'])) {
-                $sets[] = 'paid_at = CURRENT_TIMESTAMP';
+                $sets[] = "paid_at = datetime('now', '+7 hours')";
             }
             if (isset($cols['paid_amount'])) {
                 $sets[] = 'paid_amount = CASE WHEN paid_amount > 0 THEN paid_amount ELSE total END';
@@ -137,7 +137,7 @@ try {
                 $sets[] = "settle_source = 'admin_manual'";
             }
             if (isset($cols['updated_at'])) {
-                $sets[] = 'updated_at = CURRENT_TIMESTAMP';
+                $sets[] = "updated_at = datetime('now', '+7 hours')";
             }
 
             $st = $pdo->prepare(
@@ -172,7 +172,7 @@ try {
         } elseif ($action === 'mark_expired') {
             $sets = ["status = 'expired'"];
             if (isset($cols['updated_at'])) {
-                $sets[] = 'updated_at = CURRENT_TIMESTAMP';
+                $sets[] = "updated_at = datetime('now', '+7 hours')";
             }
             $st = $pdo->prepare(
                 'UPDATE orders SET ' . implode(', ', $sets) . " WHERE order_id = :id AND LOWER(status) = 'pending'"

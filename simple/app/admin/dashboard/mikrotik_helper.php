@@ -161,12 +161,12 @@ if (!function_exists('tg_upsert_setting')) {
 
         if ($exists) {
             $sql = $s['updated_at']
-                ? "UPDATE app_settings SET \"{$vCol}\" = :v, updated_at = CURRENT_TIMESTAMP WHERE \"{$kCol}\" = :k"
+                ? "UPDATE app_settings SET \"{$vCol}\" = :v, updated_at = datetime('now', '+7 hours') WHERE \"{$kCol}\" = :k"
                 : "UPDATE app_settings SET \"{$vCol}\" = :v WHERE \"{$kCol}\" = :k";
             $pdo->prepare($sql)->execute([':k' => $key, ':v' => $value]);
         } else {
             $sql = $s['updated_at']
-                ? "INSERT INTO app_settings (\"{$kCol}\", \"{$vCol}\", updated_at) VALUES (:k, :v, CURRENT_TIMESTAMP)"
+                ? "INSERT INTO app_settings (\"{$kCol}\", \"{$vCol}\", updated_at) VALUES (:k, :v, datetime('now', '+7 hours'))"
                 : "INSERT INTO app_settings (\"{$kCol}\", \"{$vCol}\") VALUES (:k, :v)";
             $pdo->prepare($sql)->execute([':k' => $key, ':v' => $value]);
         }

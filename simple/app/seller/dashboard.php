@@ -18,18 +18,21 @@ $userId   = (int) $seller['id'];
 $username = (string) $seller['username'];
 $role     = (string) ($seller['role'] ?? 'seller');
 $balance  = (int) ($seller['balance'] ?? 0);
-$phone    = (string) ($seller['phone'] ?? '');
-$csrf     = sellerCsrfToken();
-$dnsName  = sellerHotspotDns();
+$phone      = (string) ($seller['phone'] ?? '');
+$csrf       = sellerCsrfToken();
+$brandParts = sellerBrandParts();
+$brandName  = $brandParts['plain'];
+$dnsName    = sellerHotspotDns();
 
 $packages = sellerGetPackages($pdo);
 $stats    = sellerGetStats($pdo, $userId);
 $vouchers = sellerGetRecentVouchers($pdo, $userId, 40);
 $topups   = sellerGetTopupLogs($pdo, $userId, 20);
+$billings = sellerGetRecentBillings($pdo, $userId, 30);
 $unread   = count(array_filter($topups, static fn($r) => (int) ($r['is_read'] ?? 1) === 0));
 
 $initialTab = (string) ($_GET['tab'] ?? 'generate');
-if (!in_array($initialTab, ['generate', 'vouchers', 'stats', 'profile'], true)) {
+if (!in_array($initialTab, ['generate', 'billing', 'vouchers', 'stats', 'profile'], true)) {
     $initialTab = 'generate';
 }
 
@@ -39,13 +42,18 @@ $bootPayload = [
     'role'       => $role,
     'phone'      => $phone,
     'balance'    => $balance,
-    'dns'        => $dnsName,
+    'brand'       => $brandName,
+    'brand_dn'    => $brandParts['dn'],
+    'brand_ns'    => $brandParts['ns'],
+    'dns'         => $dnsName,
+    'voucher_tpl' => sellerVoucherTemplateConfig(),
     'api_url'    => URL_SELLER_API,
     'logout_url' => URL_LOGOUT,
     'packages'   => $packages,
     'stats'      => $stats,
     'vouchers'   => $vouchers,
     'topups'     => $topups,
+    'billings'   => $billings,
     'unread'     => $unread,
     'initialTab' => $initialTab,
 ];
@@ -56,7 +64,7 @@ $bootPayload = [
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="theme-color" content="#0f172a">
-    <title>Seller Dashboard — KWHotspot / DOiTWiFi</title>
+    <title>Seller Dashboard — <?= sellerEsc($brandName) ?></title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
@@ -72,7 +80,7 @@ $bootPayload = [
         <div class="brand">
             <div class="brand-logo">🏪</div>
             <div>
-                <div class="brand-name"><span class="kw">KWH</span>otspot Seller</div>
+                <div class="brand-name"><span class="kw"><?= sellerEsc($brandParts['dn']) ?></span><?= sellerEsc($brandParts['ns']) ?> Seller</div>
                 <div class="brand-sub">Generate Voucher Langsung · Saldo Real-Time</div>
             </div>
         </div>
@@ -108,6 +116,7 @@ $bootPayload = [
     <!-- ==================== DESKTOP & MOBILE TABS ==================== -->
     <nav class="nav-tabs-bar" role="tablist">
         <button type="button" class="tab-btn" data-tab="generate"><span class="t-ico">⚡</span><span class="t-full"> Generate Voucher</span><span class="t-short">Generate</span></button>
+        <button type="button" class="tab-btn" data-tab="billing"><span class="t-ico">🧾</span><span class="t-full"> Cek Tagihan</span><span class="t-short">Tagihan</span></button>
         <button type="button" class="tab-btn" data-tab="vouchers"><span class="t-ico">🎟️</span><span class="t-full"> Riwayat Voucher</span><span class="t-short">Voucher</span></button>
         <button type="button" class="tab-btn" data-tab="stats"><span class="t-ico">📊</span><span class="t-full"> Statistik &amp; Top Up</span><span class="t-short">Statistik</span></button>
         <button type="button" class="tab-btn" data-tab="profile"><span class="t-ico">👤</span><span class="t-full"> Akun Seller</span><span class="t-short">Akun</span></button>
@@ -172,6 +181,51 @@ $bootPayload = [
                         </tr>
                     </thead>
                     <tbody id="recent-tbody"></tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    <!-- ==================== TAB 1b: CEK & BAYAR TAGIHAN BULANAN ==================== -->
+    <section class="panel-section" id="sec-billing">
+        <div class="card">
+            <div class="card-head">
+                <div>
+                    <h2>🧾 Cek &amp; Bayar Tagihan Bulanan</h2>
+                    <p>Cari pelanggan berdasarkan ID (mis. 015), Nama, No. WA, atau IP lalu bayar dengan sistem potong saldo.</p>
+                </div>
+            </div>
+
+            <form id="bill-search-form" class="bill-search-row">
+                <input type="text" id="bill-query" placeholder="🔍 Ketik ID (015), Nama Pelanggan, No. WA, atau IP..." autocomplete="off" required>
+                <button type="submit" class="btn-bill-search" id="btn-bill-search">🔍 Cek Tagihan</button>
+            </form>
+
+            <div id="bill-results" class="bill-results">
+                <div class="bill-empty">Masukkan ID, nama, No. WA, atau IP pelanggan untuk mengecek tagihan bulanan.</div>
+            </div>
+        </div>
+
+        <div class="card" style="margin-top:12px;">
+            <div class="card-head">
+                <div>
+                    <h2>📜 Riwayat Pembayaran Tagihan</h2>
+                    <p>Pembayaran tagihan bulanan via potong saldo · Ketuk Kwitansi untuk cetak / kirim WA</p>
+                </div>
+            </div>
+            <div class="table-wrap">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>No. Kwitansi</th>
+                            <th>Pelanggan</th>
+                            <th>Nominal</th>
+                            <th>Tempo Baru</th>
+                            <th>Waktu</th>
+                            <th>Aksi</th>
+                        </tr>
+                    </thead>
+                    <tbody id="bill-history-tbody"></tbody>
                 </table>
             </div>
         </div>
@@ -295,15 +349,16 @@ $bootPayload = [
     </section>
 
     <div class="seller-footer">
-        <span>KWHotspot · DOiTWiFi</span>
+        <span><?= sellerEsc($brandName) ?></span>
         <span>·</span>
-        <span><?= sellerEsc($dnsName) ?></span>
+        <span>Login: http://<?= sellerEsc($dnsName) ?></span>
     </div>
 </main>
 
 <!-- ==================== MOBILE FIXED BOTTOM BAR (DIAM DI BAWAH LAYAR) ==================== -->
 <nav class="bottom-bar" aria-label="Navigasi Seller Mobile">
     <button type="button" class="b-tab" data-tab="generate"><span class="b-ico">⚡</span><span>Generate</span></button>
+    <button type="button" class="b-tab" data-tab="billing"><span class="b-ico">🧾</span><span>Tagihan</span></button>
     <button type="button" class="b-tab" data-tab="vouchers"><span class="b-ico">🎟️</span><span>Voucher</span></button>
     <button type="button" class="b-tab" data-tab="stats"><span class="b-ico">📊</span><span>Statistik</span></button>
     <button type="button" class="b-tab" data-tab="profile"><span class="b-ico">👤</span><span>Akun</span></button>
@@ -379,10 +434,11 @@ $bootPayload = [
 
         <div class="ticket-list" id="res-tickets"></div>
 
-        <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="btn-secondary" style="flex:1;" onclick="copyAllGenerated()">📋 Salin Semua</button>
-            <button type="button" class="btn-secondary" style="flex:1;" onclick="window.print()">🖨️ Cetak / Print</button>
-            <button type="button" class="btn-primary-big" style="margin-top:4px;" onclick="closeModal('result-modal')">Selesai</button>
+        <div class="no-print" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;">
+            <button type="button" class="btn-secondary" onclick="copyAllGenerated()">📋 Salin Semua</button>
+            <button type="button" class="btn-secondary" onclick="printVoucherResult()">🖨️ Cetak Biasa</button>
+            <button type="button" class="btn-secondary" onclick="printVoucherThermal()">🧾 Thermal 58mm</button>
+            <button type="button" class="btn-primary-big" style="grid-column:1 / -1;margin-top:2px;" onclick="closeModal('result-modal')">Selesai</button>
         </div>
     </div>
 </div>
@@ -421,7 +477,7 @@ $bootPayload = [
     <div class="modal-box">
         <button type="button" class="modal-close" onclick="closeModal('deposit-modal')">&times;</button>
         <h2 style="margin:0 34px 6px 0;font-size:19px;">📥 Request Deposit ke Admin</h2>
-        <p style="margin:0 0 14px;font-size:13px;color:var(--muted);">Kirim permintaan deposit langsung ke bot Telegram Admin untuk ACC cepat.</p>
+        <p style="margin:0 0 14px;font-size:13px;color:var(--muted);">Permintaan deposit otomatis tercatat di Dashboard Admin &amp; terkirim ke bot Telegram Admin untuk ACC cepat.</p>
 
         <form id="deposit-form">
             <div class="field">
@@ -516,10 +572,31 @@ $bootPayload = [
 
         <div class="vd-actions">
             <button type="button" class="btn-secondary vd-btn" id="vd-btn-copy-detail">📋 Salin Detail</button>
+            <button type="button" class="btn-secondary vd-btn" id="vd-btn-thermal">🧾 Thermal 58mm</button>
             <a href="#" target="_blank" rel="noopener noreferrer" class="btn-wa vd-btn vd-btn-wa" id="vd-btn-wa">💬 Kirim via WhatsApp</a>
         </div>
     </div>
 </div>
+
+<!-- ==================== MODAL 6: KWITANSI / INVOICE TERPUSAT (invoice.php) ==================== -->
+<div class="modal-overlay" id="receipt-modal" role="dialog" aria-modal="true">
+    <div class="modal-box rc-sheet-modal">
+        <div class="rc-sheet-topbar no-print">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <strong id="rc-modal-title" style="font-size:15px;">🧾 Kwitansi Pembayaran</strong>
+                <span class="inv-bal-pill" id="rc-bal-row" style="display:none;">
+                    💳 Sisa Saldo: <strong id="rc-balance-after">-</strong>
+                </span>
+            </div>
+            <button type="button" class="modal-close" style="position:static;" onclick="closeModal('receipt-modal')" aria-label="Tutup">&times;</button>
+        </div>
+
+        <iframe id="rc-frame" class="rc-iframe" title="Kwitansi / Invoice"></iframe>
+    </div>
+</div>
+
+<!-- AREA KHUSUS CETAK THERMAL 58MM -->
+<div id="thermal-print-area" class="thermal-print-area" aria-hidden="true"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
 <script>window.SELLER_BOOT = <?= json_encode($bootPayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) ?>;</script>

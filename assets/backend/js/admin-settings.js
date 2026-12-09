@@ -41,8 +41,8 @@ function failAlert(name, xhr, status, err) {
 }
 
 /* ---------- CLOCK ---------- */
-setInterval(() => $('#clock').text(new Date().toLocaleTimeString('id-ID')), 1000);
-$('#clock').text(new Date().toLocaleTimeString('id-ID'));
+setInterval(() => $('#clock').text(new Date().toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' WIB'), 1000);
+$('#clock').text(new Date().toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' WIB');
 
 /* ---------- PASSWORD TOGGLE ---------- */
 function togglePass() {

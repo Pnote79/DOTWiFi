@@ -43,7 +43,7 @@
     let POLL_MS       = CFG.poll_ms || 3000;
     let DUE_DAY       = CFG.due_day || 5;
     let ROUTER_NAME   = CFG.router_name || 'KWHotspot';
-    let HOTSPOT_LOGIN = CFG.hotspot_login || 'http://10.5.50.1/login';
+    let HOTSPOT_LOGIN = CFG.hotspot_login || (CFG.mt_dns ? ('http://' + String(CFG.mt_dns).replace(/^https?:\/\//i, '').replace(/\/+$/, '') + '/login') : 'http://hotspot.local/login');
     let PAY_TARGETS   = CFG.pay_targets || DEFAULT_PAY_TARGETS;
     let PAY_CONFIG    = CFG.pay_config  || DEFAULT_PAY_CONFIG;
     let ENTRY_ORDER   = CFG.entry_order || new URLSearchParams(location.search).get('order') || '';
@@ -219,7 +219,7 @@
         POLL_MS       = CFG.poll_ms || 3000;
         DUE_DAY       = CFG.due_day || 5;
         ROUTER_NAME   = CFG.router_name || 'KWHotspot';
-        HOTSPOT_LOGIN = CFG.hotspot_login || 'http://10.5.50.1/login';
+        HOTSPOT_LOGIN = CFG.hotspot_login || (CFG.mt_dns ? ('http://' + String(CFG.mt_dns).replace(/^https?:\/\//i, '').replace(/\/+$/, '') + '/login') : 'http://hotspot.local/login');
         PAY_TARGETS   = CFG.pay_targets || DEFAULT_PAY_TARGETS;
         PAY_CONFIG    = CFG.pay_config  || DEFAULT_PAY_CONFIG;
         if (CFG.entry_order) ENTRY_ORDER = CFG.entry_order;

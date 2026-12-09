@@ -4,6 +4,7 @@ declare(strict_types=1);
 // Matikan display error agar tidak merusak format JSON
 ini_set('display_errors', '0');
 error_reporting(E_ALL);
+date_default_timezone_set('Asia/Jakarta');
 
 // Set header JSON di awal
 header('Content-Type: application/json; charset=utf-8');

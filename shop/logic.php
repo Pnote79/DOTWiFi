@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+date_default_timezone_set('Asia/Jakarta');
+
 /**
  * logic.php — Logika tagihan dan pembelian paket.
  */
@@ -299,6 +301,58 @@ function queuesInParent(): array
     return $byParent;
 }
 
+function buildPortalInvoiceLinks(array $row): array
+{
+    if (!function_exists('invoiceEncodePayload') || !function_exists('invoiceLoadTemplateSettings')) {
+        if (!defined('INVOICE_LIB_ONLY')) {
+            define('INVOICE_LIB_ONLY', true);
+        }
+        $invFile = __DIR__ . '/../simple/app/admin/income/invoice.php';
+        if (is_file($invFile)) {
+            require_once $invFile;
+        }
+    }
+
+    if (!function_exists('invoiceEncodePayload')) {
+        return ['invoice_url' => '', 'invoice_embed_url' => '', 'invoice_pdf' => ''];
+    }
+
+    $tpl    = function_exists('invoiceLoadTemplateSettings') ? invoiceLoadTemplateSettings() : [];
+    $isPaid = !empty($row['paid']);
+    $prefix = $isPaid ? ((string) ($tpl['inv_prefix_paid'] ?? 'KWT') ?: 'KWT') : ((string) ($tpl['inv_prefix_unpaid'] ?? 'INV') ?: 'INV');
+    $name   = (string) ($row['name'] ?? 'Pelanggan');
+    $due    = (string) ($row['due_date'] ?? '-');
+    $invNo  = $prefix . '-' . date('Ym') . '-' . strtoupper(substr(md5($name . '|' . $due), 0, 5));
+
+    static $monthsId = [
+        1 => 'Januari', 2 => 'Februari', 3 => 'Maret', 4 => 'April',
+        5 => 'Mei', 6 => 'Juni', 7 => 'Juli', 8 => 'Agustus',
+        9 => 'September', 10 => 'Oktober', 11 => 'November', 12 => 'Desember',
+    ];
+    $period = ($monthsId[(int) date('n')] ?? date('F')) . ' ' . date('Y');
+
+    $signed = invoiceEncodePayload([
+        'no'     => $invNo,
+        'name'   => $name,
+        'host'   => (string) (($row['ip'] ?? '') ?: ($row['host'] ?? '-')),
+        'phone'  => (string) ($row['nowa'] ?? $row['phone'] ?? ''),
+        'due'    => $due !== '' ? $due : '-',
+        'amount' => max(0, (int) ($row['amount_rp'] ?? 0)),
+        'paid'   => $isPaid,
+        'status' => (string) ($row['status'] ?? ($isPaid ? 'l' : 'b')),
+        'period' => $period,
+        'issued' => date('Y-m-d H:i'),
+    ]);
+
+    $q = 'simple/invoice?d=' . rawurlencode($signed['d']) . '&sig=' . rawurlencode($signed['sig']);
+    return [
+        'invoice_no'        => $invNo,
+        'invoice_url'       => $q,
+        'invoice_embed_url' => $q . '&embed=1',
+        'invoice_pdf'       => $q . '&mode=pdf&dl=1',
+    ];
+}
+
 function buildMemberInvoice(array $queue, string $waNeedle = ''): array
 {
     $parts = queueParts((string) ($queue['comment'] ?? ''));
@@ -315,28 +369,42 @@ function buildMemberInvoice(array $queue, string $waNeedle = ''): array
     $bytes = explode('/', (string) ($queue['bytes'] ?? '0/0'));
     $dataUsed = (int) ($bytes[0] ?? 0) + (int) ($bytes[1] ?? 0);
 
-    return [
+    $cleanName = cleanQueueName((string) ($queue['name'] ?? ''));
+    $paid      = isPaid($parts[3] ?? '');
+    $tagihanRp = invoiceRpRaw($parts[1] ?? '');
+    $priceRp   = invoiceRpRaw($parts[0] ?? '');
+    $invLinks  = buildPortalInvoiceLinks([
+        'name'      => $cleanName,
+        'ip'        => $mainIp,
+        'nowa'      => $nowa,
+        'due_date'  => $parts[2] ?? '',
+        'amount_rp' => $paid ? ($priceRp > 0 ? $priceRp : $tagihanRp) : $tagihanRp,
+        'paid'      => $paid,
+        'status'    => $parts[3] ?? '',
+    ]);
+
+    return array_merge([
         'found' => true,
         'kind' => 'member',
         'queue_id' => (string) ($queue['.id'] ?? ''),
         'target' => (string) ($queue['target'] ?? ''),
         'id' => $mainIp !== '-' ? getIpSuffix($mainIp) : '',
         'ip' => $mainIp,
-        'name' => cleanQueueName((string) ($queue['name'] ?? '')),
+        'name' => $cleanName,
         'nowa' => $nowa,
         'paket' => paketLabel($parts[0] ?? ''),
         'paket_nilai' => $parts[0] ?? '',
         'tagihan' => invoiceRpLabel($parts[1] ?? ''),
-        'tagihan_rp' => invoiceRpRaw($parts[1] ?? ''),
+        'tagihan_rp' => $tagihanRp,
         'data' => formatBytes($dataUsed),
         'jatuh_tempo' => formatDateOnly($parts[2] ?? ''),
         'due_date' => $parts[2] ?? '',
         'status' => $parts[3] ?? '',
         'status_label' => invoiceStatusLabel($parts[3] ?? ''),
         'voucher' => $parts[4] ?? '',
-        'paid' => isPaid($parts[3] ?? ''),
+        'paid' => $paid,
         'total' => $parts[1] ?? '',
-    ];
+    ], $invLinks);
 }
 
 function findMemberInQueues(string $query): ?array
@@ -916,14 +984,73 @@ function buildClientAppConfig(?string $apiUrl = null): array
 {
     $payData = buildPaymentData();
 
+    $mtDnsRaw = defined('MT_DNS') ? trim((string) MT_DNS) : '';
+    $mtDnsHost = preg_replace('#^https?://#i', '', $mtDnsRaw) ?? $mtDnsRaw;
+    $mtDnsHost = rtrim(trim($mtDnsHost), '/');
+    if ($mtDnsHost === '') {
+        $mtDnsHost = 'hotspot.local';
+    }
+    $hotspotLoginUrl = 'http://' . $mtDnsHost;
+    $brandRaw = (defined('HOTSPOT_DNS') && trim((string) HOTSPOT_DNS) !== '')
+        ? trim((string) HOTSPOT_DNS)
+        : ((defined('ROUTER_NAME') && trim((string) ROUTER_NAME) !== '') ? trim((string) ROUTER_NAME) : 'KWH@otspot');
+    $brandDn = $brandRaw;
+    $brandNs = '';
+    if (str_contains($brandRaw, '@')) {
+        [$a, $b] = array_map('trim', explode('@', $brandRaw, 2));
+        $brandDn = $a !== '' ? $a : 'DOiT';
+        $brandNs = $b;
+    } elseif (str_contains($brandRaw, ' ')) {
+        [$a, $b] = array_map('trim', explode(' ', $brandRaw, 2));
+        $brandDn = $a !== '' ? $a : $brandRaw;
+        $brandNs = $b !== '' ? (' ' . $b) : '';
+    } elseif (str_contains($brandRaw, '.')) {
+        [$a, $b] = array_map('trim', explode('.', $brandRaw, 2));
+        $brandDn = $a !== '' ? $a : $brandRaw;
+        $brandNs = $b !== '' ? ('.' . $b) : '';
+    } elseif (strlen($brandRaw) > 3) {
+        $brandDn = substr($brandRaw, 0, 3);
+        $brandNs = substr($brandRaw, 3);
+    }
+    $brandName = trim($brandDn . $brandNs) ?: 'KWHotspot';
+
+    if (!function_exists('invoiceLoadTemplateSettings') || !function_exists('invoiceThemePresets')) {
+        if (!defined('INVOICE_LIB_ONLY')) {
+            define('INVOICE_LIB_ONLY', true);
+        }
+        $invFile = __DIR__ . '/../simple/app/admin/income/invoice.php';
+        if (is_file($invFile)) {
+            require_once $invFile;
+        }
+    }
+    $tplAll  = function_exists('invoiceLoadTemplateSettings') ? invoiceLoadTemplateSettings() : [];
+    $presets = function_exists('invoiceThemePresets') ? invoiceThemePresets() : [];
+    $vcKey   = (string) ($tplAll['vc_theme'] ?? 'navy');
+    $vcTheme = $presets[$vcKey] ?? ($presets['navy'] ?? []);
+
+    $voucherTpl = [
+        'theme_key'      => $vcKey,
+        'theme'          => $vcTheme,
+        'subtitle'       => (string) ($tplAll['vc_subtitle'] ?? 'Voucher Wi-Fi Hotspot'),
+        'code_label'     => (string) ($tplAll['vc_code_label'] ?? 'Kode Voucher'),
+        'footer_tip'     => (string) ($tplAll['vc_footer_tip'] ?? 'Login Hotspot: {dns}'),
+        'thermal_footer' => (string) ($tplAll['vc_thermal_footer'] ?? 'Terima kasih · Selamat berselancar'),
+    ];
+
     return [
         'ok'            => true,
         'api_url'       => $apiUrl ?? ($_SERVER['PHP_SELF'] ?? 'Tagihan/index.php'),
         'qris'          => $payData['qris_active'],
         'poll_ms'       => (int) (defined('PAY_POLL_MS') ? PAY_POLL_MS : 3000),
         'due_day'       => (int) (defined('DUE_DAY') ? DUE_DAY : 5),
-        'hotspot_login' => defined('HOTSPOT_LOGIN_URL') ? HOTSPOT_LOGIN_URL : 'http://10.5.50.1/login',
-        'router_name'   => defined('ROUTER_NAME') ? ROUTER_NAME : 'KWHotspot',
+        'mt_dns'        => $mtDnsHost,
+        'hotspot_login' => $hotspotLoginUrl,
+        'brand_raw'     => $brandRaw,
+        'brand_dn'      => $brandDn,
+        'brand_ns'      => $brandNs,
+        'brand_name'    => $brandName,
+        'voucher_tpl'   => $voucherTpl,
+        'router_name'   => defined('ROUTER_NAME') ? ROUTER_NAME : $brandName,
         'pay_targets'   => $payData['pay_targets'],
         'pay_config'    => $payData['pay_config'],
         'entry_order'   => $payData['client_order'],

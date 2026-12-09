@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+date_default_timezone_set('Asia/Jakarta');
+
 header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Accept');
@@ -80,12 +82,26 @@ function pppInvoiceResponse(string $clientIp, array $queue): array
     ) ?? $name;
     $name = preg_replace('/[0-9.]+/', '', $name) ?? $name;
 
-    return [
+    $displayName = trim($name) !== '' ? trim($name) : '-';
+    $paid        = isPaid($parts[3] ?? '');
+    $priceRp     = invoiceRpRaw($parts[0] ?? '');
+    $totalRp     = invoiceRpRaw($parts[1] ?? '');
+    $invLinks    = function_exists('buildPortalInvoiceLinks') ? buildPortalInvoiceLinks([
+        'name'      => $displayName,
+        'ip'        => $clientIp,
+        'nowa'      => $parts[5] ?? '',
+        'due_date'  => $parts[2] ?? '',
+        'amount_rp' => $paid ? ($priceRp > 0 ? $priceRp : $totalRp) : $totalRp,
+        'paid'      => $paid,
+        'status'    => $parts[3] ?? '',
+    ]) : [];
+
+    return array_merge([
         'found'       => true,
         'ip'          => getIpSuffix($clientIp),
         'ip_suffix'   => getIpSuffix($clientIp),
         'queue_id'    => (string) ($queue['.id'] ?? ''),
-        'queue_name'  => trim($name) !== '' ? trim($name) : '-',
+        'queue_name'  => $displayName,
         'price'       => $parts[0] ?? '',
         'total'       => $parts[1] ?? '',
         'due_date'    => $parts[2] ?? '',
@@ -93,7 +109,7 @@ function pppInvoiceResponse(string $clientIp, array $queue): array
         'voucher'     => $parts[4] ?? '',
         'wa'          => $parts[5] ?? '',
         'qris'        => qrisEnabled(),
-    ];
+    ], $invLinks);
 }
 
 try {

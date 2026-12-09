@@ -12,6 +12,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../../../../db/db.php';
+require_once __DIR__ . '/../../../../db/agenda.php';
 require_once __DIR__ . '/../../../includes/routeros_api.class.php';
 
 function botEsc(string|int|float|null $val): string
@@ -36,11 +37,11 @@ function botSettingGet(PDO $pdo, string $key, string $default = ''): string
 
 function botSettingSet(PDO $pdo, string $key, string $value): void
 {
-    $pdo->exec('CREATE TABLE IF NOT EXISTS app_settings ("key" TEXT PRIMARY KEY, "value" TEXT NOT NULL DEFAULT \'\', updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)');
+    $pdo->exec('CREATE TABLE IF NOT EXISTS app_settings ("key" TEXT PRIMARY KEY, "value" TEXT NOT NULL DEFAULT \'\', updated_at DATETIME DEFAULT (datetime(\'now\', \'+7 hours\')))');
     $st = $pdo->prepare(
         'INSERT INTO app_settings ("key", "value", updated_at)
-         VALUES (:k, :v, CURRENT_TIMESTAMP)
-         ON CONFLICT("key") DO UPDATE SET "value" = excluded."value", updated_at = CURRENT_TIMESTAMP'
+         VALUES (:k, :v, datetime(\'now\', \'+7 hours\'))
+         ON CONFLICT("key") DO UPDATE SET "value" = excluded."value", updated_at = datetime(\'now\', \'+7 hours\')'
     );
     $st->execute([':k' => $key, ':v' => $value]);
 }
@@ -86,6 +87,11 @@ function botLoadConfig(PDO $pdo): array
 
     $rawBrand = trim((string) ($mt['hotspot_dns'] ?? '')) ?: 'KWHotspot';
     $brand    = preg_replace('/[\s@]+/', '', $rawBrand) ?: 'KWHotspot';
+    $mtDnsRaw = trim((string) ($mt['mt_dns'] ?? ''));
+    $mtDns    = rtrim((string) (preg_replace('#^https?://#i', '', $mtDnsRaw) ?? $mtDnsRaw), '/');
+    if ($mtDns === '') {
+        $mtDns = 'hotspot.local';
+    }
 
     $acsUrl = trim((string) ($mt['acs_url'] ?? ''));
     if ($acsUrl === '') {
@@ -101,6 +107,7 @@ function botLoadConfig(PDO $pdo): array
         'starlink_url'   => botSettingGet($pdo, 'starlink_url', 'http://172.17.0.2:8081'),
         'isolation_list' => botSettingGet($pdo, 'isolation_list', 'isolir'),
         'brand'          => $brand,
+        'mt_dns'         => $mtDns,
         'mt_host'        => trim((string) ($mt['host'] ?? '')),
         'mt_port'        => (int) (($mt['port'] ?? 8728) ?: 8728),
         'mt_user'        => (string) ($mt['username'] ?? ''),
@@ -599,6 +606,10 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
             ]);
             $pdo->commit();
 
+            if (function_exists('agendaSyncDepositBySeller')) {
+                agendaSyncDepositBySeller($realName, $amount, 'selesai', 'Telegram Bot');
+            }
+
             $targetChatId = trim((string) ($targetUser['chat_id'] ?? ''));
             if ($targetChatId !== '') {
                 botRequest('sendMessage', [
@@ -642,6 +653,10 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
         }
         $st->execute([':t' => $targetId]);
         $tUser = $st->fetch(PDO::FETCH_ASSOC);
+
+        if (function_exists('agendaSyncDepositBySeller')) {
+            agendaSyncDepositBySeller((string) ($tUser['username'] ?? $targetId), 0, 'batal', 'Telegram Bot');
+        }
 
         if ($tUser && !empty($tUser['chat_id'])) {
             botRequest('sendMessage', [
@@ -931,7 +946,8 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
             $pdo->commit();
 
             $sisaBal = max(0, $curBal - $cost);
-            $waText  = "*{$brand}*\nKode: {$vc}\nPaket: {$sel['name']}";
+            $mtDns   = (string) ($cfg['mt_dns'] ?? 'hotspot.local');
+            $waText  = "*{$brand}*\nKode: {$vc}\nPaket: {$sel['name']}\nLogin: http://{$mtDns}";
             $dataLbl = $sel['limit_bytes'] !== '' ? ($sel['limit_bytes'] . (ctype_digit($sel['limit_bytes']) ? ' GB' : '')) : 'Unlimited';
 
             botRequest('sendMessage', [
@@ -942,6 +958,7 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
                     . '📦 Paket: <b>' . botEsc($sel['name']) . "</b>\n"
                     . '📊 Data : <b>' . botEsc($dataLbl) . "</b>\n"
                     . '💰 Harga: <b>Rp ' . number_format($sel['amount'], 0, ',', '.') . "</b>\n"
+                    . '🌐 Login: <code>http://' . botEsc($mtDns) . "</code>\n"
                     . '💳 Sisa Saldo: <b>Rp ' . number_format($sisaBal, 0, ',', '.') . "</b>\n\n"
                     . "=========================\n"
                     . '<i>Internet Untuk Kebaikan.</i>',
@@ -1007,9 +1024,29 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
         }
 
         $sellerLabel = $user ? (string) $user['username'] : ('ID:' . $chatId);
+        $ticketNo    = '';
+        if ($user && function_exists('agendaCreateTicket')) {
+            try {
+                $dep = agendaCreateTicket([
+                    'type'           => 'deposit',
+                    'customer_name'  => (string) $user['username'],
+                    'phone'          => (string) ($user['phone'] ?? ''),
+                    'address'        => 'Telegram Chat ID: ' . $chatId,
+                    'package_name'   => 'Deposit Saldo Seller',
+                    'package_amount' => $nom,
+                    'description'    => 'Permintaan deposit via Telegram Bot',
+                    'schedule_date'  => date('Y-m-d'),
+                    'source'         => 'telegram_bot',
+                ]);
+                $ticketNo = (string) ($dep['ticket_no'] ?? '');
+            } catch (Throwable $e) {
+                error_log('[bot] req deposit agenda error: ' . $e->getMessage());
+            }
+        }
         botRequest('sendMessage', [
             'chat_id'    => $adminCid,
             'text'       => "💰 <b>REQ TOPUP (TELEGRAM)</b>\n"
+                . ($ticketNo !== '' ? '🎫 Tiket: <code>' . botEsc($ticketNo) . "</code>\n" : '')
                 . '👤 Seller: <b>' . botEsc($sellerLabel) . "</b> (<code>" . botEsc($chatId) . "</code>)\n"
                 . '💵 Nominal: <b>Rp ' . number_format($nom, 0, ',', '.') . "</b>\n"
                 . '🕒 Waktu: <code>' . date('Y-m-d H:i:s') . '</code>',
@@ -1104,13 +1141,15 @@ function botProcessUpdate(array $upd, PDO $pdo, array $cfg): void
                 return;
             }
 
-            $waText = "*{$brand}*\nKode: {$vc}\nPaket: Member";
+            $mtDns  = (string) ($cfg['mt_dns'] ?? 'hotspot.local');
+            $waText = "*{$brand}*\nKode: {$vc}\nPaket: Member\nLogin: http://{$mtDns}";
             $tgRes  = botRequest('sendMessage', [
                 'chat_id'    => $chatId,
                 'text'       => "─── <b>KODE MEMBER</b> ───\n\n"
                     . "=========================\n"
                     . "🎫 Kode : <code>{$vc}</code>\n"
                     . "📦 Paket: <b>Member</b>\n"
+                    . '🌐 Login: <code>http://' . botEsc($mtDns) . "</code>\n"
                     . "<b>Dapat digunakan di semua jaringan " . botEsc($brand) . ".</b>\n\n"
                     . "=========================\n"
                     . '<i>Internet Untuk Kebaikan.</i>',

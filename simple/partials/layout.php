@@ -62,7 +62,7 @@ try {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><?= htmlspecialchars($dn . '.' . $ns . ' - ' . $pageTitle, ENT_QUOTES, 'UTF-8') ?></title>
+    <title><?= htmlspecialchars(trim($dn . $ns) . ' - ' . $pageTitle, ENT_QUOTES, 'UTF-8') ?></title>
     <link rel="icon" href="https://cdn-icons-png.flaticon.com/512/2171/2171148.png" type="image/png">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css">
@@ -102,17 +102,21 @@ try {
             </li>
             <li class="nav-item">
                 <a class="nav-link d-flex align-items-center justify-content-between" href="<?= URL_AGENDA ?>">
-                    <span>📋 Agenda PSB &amp; Trouble</span>
+                    <span>📋 Agenda &amp; Deposit</span>
                     <?php if ($sidebarAgendaOpen > 0): ?>
                         <span class="badge badge-danger badge-pill"><?= $sidebarAgendaOpen ?></span>
                     <?php endif; ?>
                 </a>
             </li>
             <li class="nav-item">
+                <a class="nav-link" href="<?= URL_MAP ?>">🗺️ Peta Jaringan &amp; ODP</a>
+            </li>
+            <li class="nav-item">
                 <a class="nav-link" href="#incomeSub" data-toggle="collapse">🎟️ Pendapatan <span class="float-right small">▾</span></a>
                 <div class="collapse" id="incomeSub">
                     <a class="nav-link" href="<?= URL_INCOME_DASHBOARD ?>">Laporan Income</a>
                     <a class="nav-link" href="<?= URL_INCOME_LIST ?>">Tagihan Bulanan</a>
+                    <a class="nav-link" href="<?= URL_INVOICE . '?settings=1' ?>">🎨 Tema Invoice &amp; Voucher</a>
                 </div>
             </li>
             <li class="nav-item">
@@ -146,7 +150,13 @@ try {
                 <a class="nav-link" href="<?= URL_SELLER ?>">📋 Seller</a>
             </li>
             <li class="nav-item">
+                <a class="nav-link" href="<?= URL_ADMIN_TEKNISI ?>">🛠️ Teknisi</a>
+            </li>
+            <li class="nav-item">
                 <a class="nav-link" href="<?= URL_SETTINGS ?>">⚙️ Settings</a>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link" href="<?= URL_UPDATE ?>">🔄 Update GitHub</a>
             </li>
         </ul>
     </div>

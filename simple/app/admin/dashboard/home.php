@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 error_reporting(E_ALL);
 ini_set('display_errors', '0');
+date_default_timezone_set('Asia/Jakarta');
 
 require_once __DIR__ . '/../../../includes/helpers.php';
 require_once __DIR__ . '/../../../includes/connect.php';
@@ -31,14 +32,18 @@ if (empty($_SESSION['agenda_csrf'])) {
 }
 $agendaCsrf = (string) $_SESSION['agenda_csrf'];
 
-$agendaSummary = ['psb_open' => 0, 'trouble_open' => 0, 'psb_baru' => 0, 'trouble_baru' => 0, 'open_total' => 0];
+$agendaSummary = ['psb_open' => 0, 'trouble_open' => 0, 'deposit_open' => 0, 'psb_baru' => 0, 'trouble_baru' => 0, 'deposit_baru' => 0, 'open_total' => 0];
 $agendaActiveList = [];
 try {
     $agendaSummary    = agendaSummaryCounts();
-    $agendaActiveList = agendaListTickets(['status' => 'aktif', 'limit' => 8]);
+    $agendaActiveList = agendaListTickets(['status' => 'aktif', 'limit' => 10]);
 } catch (Throwable) {
     // Abaikan jika SQLite belum siap
 }
+
+$homeAgendaOk  = (string) ($_SESSION['agenda_flash_ok'] ?? '');
+$homeAgendaErr = (string) ($_SESSION['agenda_flash_err'] ?? '');
+unset($_SESSION['agenda_flash_ok'], $_SESSION['agenda_flash_err']);
 
 $baseUrl   = defined('BASE_URL') ? rtrim(BASE_URL, '/') : '';
 $username  = htmlspecialchars((string) ($_SESSION['username'] ?? 'admin'), ENT_QUOTES, 'UTF-8');
@@ -103,10 +108,10 @@ include __DIR__ . '/../../../partials/layout.php';
         </div>
     </section>
 
-    <!-- AGENDA PSB & TROUBLE / GANGGUAN -->
+    <!-- AGENDA PSB, TROUBLE & DEPOSIT SELLER -->
     <section class="panel" style="margin-bottom: 16px;">
         <div class="panel-head" style="flex-wrap:wrap; gap:10px;">
-            <span>📋 Agenda PSB &amp; Trouble / Gangguan</span>
+            <span>📋 Agenda PSB, Trouble &amp; Deposit Seller</span>
             <div class="d-flex align-items-center flex-wrap" style="gap:8px;">
                 <a href="<?= htmlspecialchars(URL_AGENDA . '?type=psb&status=aktif') ?>" class="badge badge-success" style="padding:6px 10px;font-size:12px;">
                     🏠 PSB Aktif: <?= (int) $agendaSummary['psb_open'] ?>
@@ -114,13 +119,22 @@ include __DIR__ . '/../../../partials/layout.php';
                 <a href="<?= htmlspecialchars(URL_AGENDA . '?type=trouble&status=aktif') ?>" class="badge badge-danger" style="padding:6px 10px;font-size:12px;">
                     🛠️ Trouble Aktif: <?= (int) $agendaSummary['trouble_open'] ?>
                 </a>
+                <a href="<?= htmlspecialchars(URL_AGENDA . '?type=deposit&status=aktif') ?>" class="badge badge-warning" style="padding:6px 10px;font-size:12px;color:#1f2937;">
+                    💰 Deposit Aktif: <?= (int) ($agendaSummary['deposit_open'] ?? 0) ?>
+                </a>
                 <a href="<?= htmlspecialchars(URL_AGENDA) ?>" class="btn-dash" style="text-decoration:none;">Kelola Agenda →</a>
             </div>
         </div>
         <div class="panel-body" style="padding: 0;">
+            <?php if ($homeAgendaOk !== ''): ?>
+                <div class="alert alert-success py-2 px-3 m-2 mb-0" style="font-size:13px;">✅ <?= htmlspecialchars($homeAgendaOk, ENT_QUOTES, 'UTF-8') ?></div>
+            <?php endif; ?>
+            <?php if ($homeAgendaErr !== ''): ?>
+                <div class="alert alert-danger py-2 px-3 m-2 mb-0" style="font-size:13px;">⚠️ <?= htmlspecialchars($homeAgendaErr, ENT_QUOTES, 'UTF-8') ?></div>
+            <?php endif; ?>
             <?php if ($agendaActiveList === []): ?>
                 <div class="text-center muted py-3" style="font-size:13px;">
-                    Tidak ada antrean PSB atau laporan gangguan yang belum selesai.
+                    Tidak ada antrean PSB, gangguan, atau permintaan deposit seller yang belum selesai.
                     <a href="<?= htmlspecialchars(URL_AGENDA) ?>" class="ml-1 font-weight-bold">+ Tambah Agenda</a>
                 </div>
             <?php else: ?>
@@ -129,8 +143,8 @@ include __DIR__ . '/../../../partials/layout.php';
                         <thead>
                             <tr>
                                 <th class="pl-3">Jenis / Tiket</th>
-                                <th>Pelanggan</th>
-                                <th>Paket / Keluhan</th>
+                                <th>Pelanggan / Seller</th>
+                                <th>Paket / Nominal / Keluhan</th>
                                 <th>Jadwal</th>
                                 <th>Status</th>
                                 <th class="text-right pr-3">Aksi Cepat</th>
@@ -138,22 +152,33 @@ include __DIR__ . '/../../../partials/layout.php';
                         </thead>
                         <tbody>
                         <?php foreach ($agendaActiveList as $ag):
-                            $isPsb  = ($ag['type'] ?? '') === 'psb';
+                            $agType = (string) ($ag['type'] ?? 'psb');
+                            $isPsb  = $agType === 'psb';
+                            $isDep  = $agType === 'deposit';
                             $agSt   = (string) ($ag['status'] ?? 'baru');
                             $agWa   = agendaNormalizePhone((string) ($ag['phone'] ?? ''));
                             $agHref = $agWa !== '' ? ('https://wa.me/' . $agWa) : '';
                         ?>
                             <tr>
                                 <td class="pl-3 text-nowrap">
-                                    <span class="badge <?= $isPsb ? 'badge-success' : 'badge-danger' ?>"><?= $isPsb ? '🏠 PSB' : '🛠️ TROUBLE' ?></span>
+                                    <?php if ($isDep): ?>
+                                        <span class="badge badge-warning" style="color:#1f2937;">💰 DEPOSIT</span>
+                                    <?php elseif ($isPsb): ?>
+                                        <span class="badge badge-success">🏠 PSB</span>
+                                    <?php else: ?>
+                                        <span class="badge badge-danger">🛠️ TROUBLE</span>
+                                    <?php endif; ?>
                                     <div class="small text-monospace muted"><?= htmlspecialchars((string) $ag['ticket_no'], ENT_QUOTES, 'UTF-8') ?></div>
                                 </td>
                                 <td>
                                     <strong><?= htmlspecialchars((string) $ag['customer_name'], ENT_QUOTES, 'UTF-8') ?></strong>
-                                    <div class="small muted"><?= htmlspecialchars((string) ($ag['address'] ?: $ag['phone']), ENT_QUOTES, 'UTF-8') ?></div>
+                                    <div class="small muted"><?= htmlspecialchars((string) ($ag['address'] ?: $ag['phone'] ?: ($isDep ? 'Seller Web' : '-')), ENT_QUOTES, 'UTF-8') ?></div>
                                 </td>
                                 <td style="max-width:260px;">
-                                    <?php if ($isPsb && trim((string) $ag['package_name']) !== ''): ?>
+                                    <?php if ($isDep): ?>
+                                        <strong class="text-primary">Rp <?= number_format((int) ($ag['package_amount'] ?? 0), 0, ',', '.') ?></strong>
+                                        <span class="small muted">(Top Up Saldo)</span>
+                                    <?php elseif ($isPsb && trim((string) $ag['package_name']) !== ''): ?>
                                         <strong class="text-success"><?= htmlspecialchars((string) $ag['package_name'], ENT_QUOTES, 'UTF-8') ?></strong>
                                         <?php if ((int) $ag['package_amount'] > 0): ?>
                                             <span class="small muted">(Rp <?= number_format((int) $ag['package_amount'], 0, ',', '.') ?>)</span>
@@ -164,7 +189,7 @@ include __DIR__ . '/../../../partials/layout.php';
                                     <?php endif; ?>
                                 </td>
                                 <td class="small text-nowrap">
-                                    <?= htmlspecialchars((string) ($ag['schedule_date'] ?: substr((string) $ag['created_at'], 0, 10)), ENT_QUOTES, 'UTF-8') ?>
+                                    <?= htmlspecialchars((string) ($ag['schedule_date'] ?: substr((string) $ag['created_at'], 0, 16)), ENT_QUOTES, 'UTF-8') ?>
                                     <?php if (trim((string) $ag['technician']) !== ''): ?>
                                         <div class="muted">👷 <?= htmlspecialchars((string) $ag['technician'], ENT_QUOTES, 'UTF-8') ?></div>
                                     <?php endif; ?>
@@ -173,24 +198,41 @@ include __DIR__ . '/../../../partials/layout.php';
                                     <span class="badge <?= $agSt === 'proses' ? 'badge-primary' : 'badge-warning' ?>"><?= strtoupper(htmlspecialchars($agSt, ENT_QUOTES, 'UTF-8')) ?></span>
                                 </td>
                                 <td class="text-right pr-3 text-nowrap">
-                                    <?php if ($agSt === 'baru'): ?>
+                                    <?php if ($isDep): ?>
+                                        <form method="post" action="<?= htmlspecialchars(URL_AGENDA) ?>" class="d-inline" onsubmit="return confirm('ACC Deposit Rp <?= number_format((int) ($ag['package_amount'] ?? 0), 0, ',', '.') ?> untuk seller <?= htmlspecialchars((string) $ag['customer_name'], ENT_QUOTES, 'UTF-8') ?>? Saldo seller akan otomatis bertambah.');">
+                                            <input type="hidden" name="csrf" value="<?= htmlspecialchars($agendaCsrf, ENT_QUOTES, 'UTF-8') ?>">
+                                            <input type="hidden" name="action" value="acc_deposit">
+                                            <input type="hidden" name="return_to" value="home">
+                                            <input type="hidden" name="id" value="<?= (int) $ag['id'] ?>">
+                                            <button type="submit" class="btn btn-success btn-sm py-0 px-2 font-weight-bold">✅ ACC</button>
+                                        </form>
+                                        <form method="post" action="<?= htmlspecialchars(URL_AGENDA) ?>" class="d-inline" onsubmit="return confirm('Tolak permintaan deposit <?= htmlspecialchars((string) $ag['ticket_no'], ENT_QUOTES, 'UTF-8') ?>?');">
+                                            <input type="hidden" name="csrf" value="<?= htmlspecialchars($agendaCsrf, ENT_QUOTES, 'UTF-8') ?>">
+                                            <input type="hidden" name="action" value="reject_deposit">
+                                            <input type="hidden" name="return_to" value="home">
+                                            <input type="hidden" name="id" value="<?= (int) $ag['id'] ?>">
+                                            <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2">✖ Tolak</button>
+                                        </form>
+                                    <?php else: ?>
+                                        <?php if ($agSt === 'baru'): ?>
+                                            <form method="post" action="<?= htmlspecialchars(URL_AGENDA) ?>" class="d-inline">
+                                                <input type="hidden" name="csrf" value="<?= htmlspecialchars($agendaCsrf, ENT_QUOTES, 'UTF-8') ?>">
+                                                <input type="hidden" name="action" value="set_status">
+                                                <input type="hidden" name="return_to" value="home">
+                                                <input type="hidden" name="id" value="<?= (int) $ag['id'] ?>">
+                                                <input type="hidden" name="status" value="proses">
+                                                <button type="submit" class="btn btn-outline-primary btn-sm py-0 px-2">▶ Proses</button>
+                                            </form>
+                                        <?php endif; ?>
                                         <form method="post" action="<?= htmlspecialchars(URL_AGENDA) ?>" class="d-inline">
                                             <input type="hidden" name="csrf" value="<?= htmlspecialchars($agendaCsrf, ENT_QUOTES, 'UTF-8') ?>">
                                             <input type="hidden" name="action" value="set_status">
                                             <input type="hidden" name="return_to" value="home">
                                             <input type="hidden" name="id" value="<?= (int) $ag['id'] ?>">
-                                            <input type="hidden" name="status" value="proses">
-                                            <button type="submit" class="btn btn-outline-primary btn-sm py-0 px-2">▶ Proses</button>
+                                            <input type="hidden" name="status" value="selesai">
+                                            <button type="submit" class="btn btn-outline-success btn-sm py-0 px-2">✅ Selesai</button>
                                         </form>
                                     <?php endif; ?>
-                                    <form method="post" action="<?= htmlspecialchars(URL_AGENDA) ?>" class="d-inline">
-                                        <input type="hidden" name="csrf" value="<?= htmlspecialchars($agendaCsrf, ENT_QUOTES, 'UTF-8') ?>">
-                                        <input type="hidden" name="action" value="set_status">
-                                        <input type="hidden" name="return_to" value="home">
-                                        <input type="hidden" name="id" value="<?= (int) $ag['id'] ?>">
-                                        <input type="hidden" name="status" value="selesai">
-                                        <button type="submit" class="btn btn-outline-success btn-sm py-0 px-2">✅ Selesai</button>
-                                    </form>
                                     <?php if ($agHref !== ''): ?>
                                         <a href="<?= htmlspecialchars($agHref, ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener" class="btn btn-success btn-sm py-0 px-2">💬 WA</a>
                                     <?php endif; ?>

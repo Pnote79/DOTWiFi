@@ -958,10 +958,10 @@ function setting_set(...$args): void
         APP_SETTINGS_TABLE,
         $c['key'], $c['value'],
         $hasTa ? ', "' . $c['updated_at'] . '"' : '',
-        $hasTa ? ', CURRENT_TIMESTAMP' : '',
+        $hasTa ? ", datetime('now', '+7 hours')" : '',
         $c['key'],
         $c['value'], $c['value'],
-        $hasTa ? ', "' . $c['updated_at'] . '" = CURRENT_TIMESTAMP' : ''
+        $hasTa ? ', "' . $c['updated_at'] . "\" = datetime('now', '+7 hours')" : ''
     );
 
     ah_db()->prepare($sql)->execute([$key, $value]);
@@ -1057,7 +1057,7 @@ function ensure_schema(...$args): void
             chat_id       TEXT,
             balance       REAL NOT NULL DEFAULT 0,
             is_active     INTEGER NOT NULL DEFAULT 1,
-            created_at    TEXT DEFAULT CURRENT_TIMESTAMP
+            created_at    TEXT DEFAULT (datetime(\'now\', \'+7 hours\'))
         )');
 
     $need = [
@@ -1113,7 +1113,7 @@ function ensure_schema(...$args): void
         password   TEXT NOT NULL,
         full_name  TEXT,
         role       TEXT DEFAULT 'user',
-        created_at TEXT DEFAULT CURRENT_TIMESTAMP)");
+        created_at TEXT DEFAULT (datetime('now', '+7 hours')))");
 
     $pdo->exec("CREATE TABLE IF NOT EXISTS mikrotik_devices (
         id       INTEGER PRIMARY KEY AUTOINCREMENT,

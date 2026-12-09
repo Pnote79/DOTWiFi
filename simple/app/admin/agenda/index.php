@@ -78,6 +78,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'source'         => 'admin',
             ]);
             $flashOk = 'Agenda ' . $created['ticket_no'] . ' berhasil ditambahkan.';
+        } elseif ($act === 'acc_deposit') {
+            $id = (int) ($_POST['id'] ?? 0);
+            $adminName = (string) ($_SESSION['username'] ?? 'admin');
+            $res = agendaApproveDepositTicket($id, $adminName);
+
+            // Kirim notif Telegram ke seller jika chat_id seller tertaut
+            if (!empty($res['chat_id'])) {
+                try {
+                    require_once __DIR__ . '/../../seller/_bootstrap.php';
+                    $tgCfg = tg_load_config(db());
+                    if ($tgCfg['token'] !== '') {
+                        $msgTg = "💰 <b>DEPOSIT DISETUJUI (ACC)</b>\n"
+                            . 'Tiket: <code>' . htmlspecialchars((string) $res['ticket_no'], ENT_QUOTES, 'UTF-8') . "</code>\n"
+                            . 'Nominal: <b>Rp ' . number_format((int) $res['amount'], 0, ',', '.') . "</b>\n"
+                            . 'Saldo Sekarang: <b>Rp ' . number_format((int) $res['balance_after'], 0, ',', '.') . '</b>';
+                        tg_send_message($tgCfg['token'], (string) $res['chat_id'], $msgTg, [], $tgCfg['api_url']);
+                    }
+                } catch (Throwable) {
+                    // abaikan bila Telegram tidak aktif
+                }
+            }
+
+            $flashOk = sprintf(
+                'Deposit %s (%s) Rp %s berhasil di-ACC. Saldo baru seller: Rp %s.',
+                (string) $res['ticket_no'],
+                (string) $res['seller_name'],
+                number_format((int) $res['amount'], 0, ',', '.'),
+                number_format((int) $res['balance_after'], 0, ',', '.')
+            );
+        } elseif ($act === 'reject_deposit') {
+            $id = (int) ($_POST['id'] ?? 0);
+            if (!agendaUpdateTicket($id, ['status' => 'batal', 'technician' => (string) ($_SESSION['username'] ?? 'admin')])) {
+                throw new RuntimeException('Gagal menolak permintaan deposit.');
+            }
+            $flashOk = 'Permintaan deposit telah ditolak (status: BATAL).';
         } elseif ($act === 'set_status') {
             $id = (int) ($_POST['id'] ?? 0);
             $status = strtolower(trim((string) ($_POST['status'] ?? '')));
@@ -111,11 +146,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         // Redirect kembali jika berasal dari Dashboard Home
         if (!empty($_POST['return_to']) && $_POST['return_to'] === 'home') {
+            if ($flashOk !== '') {
+                $_SESSION['agenda_flash_ok'] = $flashOk;
+            }
             header('Location: ' . URL_HOME);
             exit;
         }
     } catch (Throwable $e) {
         $flashErr = $e->getMessage();
+        if (!empty($_POST['return_to']) && $_POST['return_to'] === 'home') {
+            $_SESSION['agenda_flash_err'] = $flashErr;
+            header('Location: ' . URL_HOME);
+            exit;
+        }
     }
 }
 
@@ -123,7 +166,7 @@ $filterType   = strtolower(trim((string) ($_GET['type'] ?? '')));
 $filterStatus = strtolower(trim((string) ($_GET['status'] ?? 'aktif')));
 $filterQ      = trim((string) ($_GET['q'] ?? ''));
 
-if (!in_array($filterType, ['', 'psb', 'trouble'], true)) {
+if (!in_array($filterType, ['', 'psb', 'trouble', 'deposit'], true)) {
     $filterType = '';
 }
 if (!in_array($filterStatus, ['', 'aktif', 'baru', 'proses', 'selesai', 'batal'], true)) {
@@ -146,7 +189,7 @@ try {
     $memberPakets = [];
 }
 
-$pageTitle = 'Agenda PSB & Trouble';
+$pageTitle = 'Agenda PSB, Trouble & Deposit';
 $bodyClass = 'light';
 $extraHead = <<<'CSS'
 .ag-wrap { padding: 18px 20px 36px; max-width: 1360px; margin: 0 auto; }
@@ -172,11 +215,13 @@ $extraHead = <<<'CSS'
 .ag-tab.active { background:#0f172a; color:#fff; }
 .ag-tab.psb.active { background:#059669; color:#fff; }
 .ag-tab.trb.active { background:#dc2626; color:#fff; }
+.ag-tab.dep.active { background:#d97706; color:#fff; }
 
 .ag-table th { font-size:11.5px; text-transform:uppercase; letter-spacing:.4px; color:#64748b; background:#f8fafc; border-top:0 !important; white-space:nowrap; }
 .ag-table td { vertical-align:middle !important; font-size:13px; }
 .badge-type-psb { background:#dcfce7; color:#15803d; font-weight:800; padding:4px 9px; border-radius:999px; font-size:11px; }
 .badge-type-trouble { background:#fee2e2; color:#b91c1c; font-weight:800; padding:4px 9px; border-radius:999px; font-size:11px; }
+.badge-type-deposit { background:#fef3c7; color:#b45309; font-weight:800; padding:4px 9px; border-radius:999px; font-size:11px; }
 .st-baru { background:#fef3c7; color:#b45309; }
 .st-proses { background:#dbeafe; color:#1d4ed8; }
 .st-selesai { background:#dcfce7; color:#15803d; }
@@ -190,8 +235,8 @@ include __DIR__ . '/../../../partials/layout.php';
 <div class="ag-wrap">
     <div class="ag-head">
         <div>
-            <h2>📋 Agenda PSB &amp; Trouble / Gangguan</h2>
-            <small>Kelola antrean order pasang baru (PSB), laporan gangguan pelanggan, jadwal teknisi, dan tindak lanjut WhatsApp.</small>
+            <h2>📋 Agenda PSB, Trouble &amp; Deposit Seller</h2>
+            <small>Kelola antrean order pasang baru (PSB), laporan gangguan pelanggan, serta permintaan deposit saldo seller.</small>
         </div>
         <div class="d-flex flex-wrap" style="gap:8px;">
             <button type="button" class="btn btn-success btn-sm font-weight-bold" onclick="openAddModal('psb')">🏠 + Tambah PSB</button>
@@ -226,14 +271,14 @@ include __DIR__ . '/../../../partials/layout.php';
             <div class="k-sub">Baru: <?= $summary['trouble_baru'] ?> · Proses: <?= $summary['trouble_proses'] ?> (Total <?= $summary['trouble_total'] ?>)</div>
         </div>
         <div class="ag-kpi all">
-            <div class="k-lbl">⏳ Total Antrean Aktif</div>
-            <div class="k-val"><?= $summary['open_total'] ?></div>
-            <div class="k-sub">Menunggu jadwal &amp; pengerjaan teknisi</div>
+            <div class="k-lbl">💰 Request Deposit Aktif</div>
+            <div class="k-val"><?= (int) ($summary['deposit_open'] ?? 0) ?></div>
+            <div class="k-sub">Menunggu ACC Admin (Total <?= (int) ($summary['deposit_total'] ?? 0) ?>)</div>
         </div>
         <div class="ag-kpi done">
-            <div class="k-lbl">✅ Selesai Dikerjakan</div>
+            <div class="k-lbl">✅ Selesai / ACC</div>
             <div class="k-val"><?= $summary['done_total'] ?></div>
-            <div class="k-sub">Riwayat PSB &amp; Trouble tuntas</div>
+            <div class="k-sub">Total antrean aktif: <?= $summary['open_total'] ?></div>
         </div>
     </div>
 
@@ -242,13 +287,16 @@ include __DIR__ . '/../../../partials/layout.php';
         <div class="ag-bar">
             <div class="ag-tabs">
                 <a class="ag-tab <?= $filterType === '' ? 'active' : '' ?>" href="<?= agEsc(URL_AGENDA . '?status=' . urlencode($filterStatus)) ?>">
-                    Semua (<?= $summary['psb_total'] + $summary['trouble_total'] ?>)
+                    Semua (<?= $summary['psb_total'] + $summary['trouble_total'] + (int) ($summary['deposit_total'] ?? 0) ?>)
                 </a>
                 <a class="ag-tab psb <?= $filterType === 'psb' ? 'active' : '' ?>" href="<?= agEsc(URL_AGENDA . '?type=psb&status=' . urlencode($filterStatus)) ?>">
                     🏠 PSB (<?= $summary['psb_open'] ?> aktif)
                 </a>
                 <a class="ag-tab trb <?= $filterType === 'trouble' ? 'active' : '' ?>" href="<?= agEsc(URL_AGENDA . '?type=trouble&status=' . urlencode($filterStatus)) ?>">
                     🛠️ Trouble (<?= $summary['trouble_open'] ?> aktif)
+                </a>
+                <a class="ag-tab dep <?= $filterType === 'deposit' ? 'active' : '' ?>" href="<?= agEsc(URL_AGENDA . '?type=deposit&status=' . urlencode($filterStatus)) ?>">
+                    💰 Deposit (<?= (int) ($summary['deposit_open'] ?? 0) ?> aktif)
                 </a>
             </div>
 
@@ -288,19 +336,29 @@ include __DIR__ . '/../../../partials/layout.php';
                     </tr>
                 <?php else: ?>
                     <?php foreach ($tickets as $t):
-                        $isPsb   = ($t['type'] ?? '') === 'psb';
+                        $tType   = (string) ($t['type'] ?? 'psb');
+                        $isPsb   = $tType === 'psb';
+                        $isDep   = $tType === 'deposit';
                         $st      = (string) ($t['status'] ?? 'baru');
                         $waNum   = agendaNormalizePhone((string) ($t['phone'] ?? ''));
-                        $waText  = $isPsb
-                            ? "Halo {$t['customer_name']}, order Pasang Baru Wi-Fi ({$t['ticket_no']}) paket {$t['package_name']} sudah kami terima." . ($t['schedule_date'] !== '' ? " Jadwal pemasangan: {$t['schedule_date']}." : ' Mohon konfirmasi waktu pemasangan.')
-                            : "Halo {$t['customer_name']}, laporan gangguan ({$t['ticket_no']}) sudah kami terima dan sedang dijadwalkan pengecekan oleh teknisi.";
+                        if ($isDep) {
+                            $waText = "Halo Seller {$t['customer_name']}, permintaan deposit ({$t['ticket_no']}) sebesar " . agRp((int) $t['package_amount']) . ' sedang kami proses.';
+                        } elseif ($isPsb) {
+                            $waText = "Halo {$t['customer_name']}, order Pasang Baru Wi-Fi ({$t['ticket_no']}) paket {$t['package_name']} sudah kami terima." . ($t['schedule_date'] !== '' ? " Jadwal pemasangan: {$t['schedule_date']}." : ' Mohon konfirmasi waktu pemasangan.');
+                        } else {
+                            $waText = "Halo {$t['customer_name']}, laporan gangguan ({$t['ticket_no']}) sudah kami terima dan sedang dijadwalkan pengecekan oleh teknisi.";
+                        }
                         $waHref  = $waNum !== '' ? ('https://wa.me/' . $waNum . '?text=' . rawurlencode($waText)) : '';
                     ?>
                     <tr>
                         <td>
-                            <span class="<?= $isPsb ? 'badge-type-psb' : 'badge-type-trouble' ?>">
-                                <?= $isPsb ? '🏠 PSB' : '🛠️ TROUBLE' ?>
-                            </span>
+                            <?php if ($isDep): ?>
+                                <span class="badge-type-deposit">💰 DEPOSIT</span>
+                            <?php elseif ($isPsb): ?>
+                                <span class="badge-type-psb">🏠 PSB</span>
+                            <?php else: ?>
+                                <span class="badge-type-trouble">🛠️ TROUBLE</span>
+                            <?php endif; ?>
                             <div class="font-weight-bold text-monospace small mt-1"><?= agEsc($t['ticket_no']) ?></div>
                             <small class="text-muted"><?= agEsc(substr((string) $t['created_at'], 0, 16)) ?></small>
                         </td>
@@ -309,10 +367,16 @@ include __DIR__ . '/../../../partials/layout.php';
                             <div class="small text-muted">📱 <?= agEsc($t['phone'] ?: '-') ?></div>
                             <?php if (trim((string) $t['address']) !== ''): ?>
                                 <div class="small text-secondary">📍 <?= agEsc($t['address']) ?></div>
+                            <?php elseif ($isDep): ?>
+                                <div class="small text-secondary">🏪 Request Deposit Seller</div>
                             <?php endif; ?>
                         </td>
                         <td style="max-width:300px;">
-                            <?php if ($isPsb && trim((string) $t['package_name']) !== ''): ?>
+                            <?php if ($isDep): ?>
+                                <div class="font-weight-bold text-primary">
+                                    💰 <?= agEsc(agRp((int) $t['package_amount'])) ?>
+                                </div>
+                            <?php elseif ($isPsb && trim((string) $t['package_name']) !== ''): ?>
                                 <div class="font-weight-bold text-success">
                                     📦 <?= agEsc($t['package_name']) ?>
                                     <?php if ((int) $t['package_amount'] > 0): ?>
@@ -322,41 +386,58 @@ include __DIR__ . '/../../../partials/layout.php';
                             <?php endif; ?>
                             <?php if (trim((string) $t['description']) !== ''): ?>
                                 <div class="small"><?= nl2br(agEsc($t['description'])) ?></div>
-                            <?php elseif (!$isPsb): ?>
+                            <?php elseif (!$isPsb && !$isDep): ?>
                                 <span class="text-muted small">-</span>
                             <?php endif; ?>
                         </td>
                         <td>
-                            <div class="small">📅 <strong><?= agEsc($t['schedule_date'] ?: 'Belum dijadwalkan') ?></strong></div>
-                            <div class="small text-muted">👷 <?= agEsc($t['technician'] ?: '-') ?></div>
+                            <div class="small">📅 <strong><?= agEsc($t['schedule_date'] ?: ($isDep ? substr((string) $t['created_at'], 0, 10) : 'Belum dijadwalkan')) ?></strong></div>
+                            <div class="small text-muted"><?= $isDep ? '👤 Admin: ' : '👷 ' ?><?= agEsc($t['technician'] ?: '-') ?></div>
                         </td>
                         <td>
-                            <span class="ag-st st-<?= agEsc($st) ?>"><?= agEsc($st) ?></span>
+                            <span class="ag-st st-<?= agEsc($st) ?>"><?= agEsc($isDep && $st === 'selesai' ? 'ACC' : $st) ?></span>
                         </td>
                         <td class="text-right text-nowrap">
-                            <?php if ($st === 'baru'): ?>
-                                <form method="post" class="d-inline">
-                                    <input type="hidden" name="csrf" value="<?= agEsc($csrfToken) ?>">
-                                    <input type="hidden" name="action" value="set_status">
-                                    <input type="hidden" name="id" value="<?= (int) $t['id'] ?>">
-                                    <input type="hidden" name="status" value="proses">
-                                    <button type="submit" class="btn btn-outline-primary btn-sm py-0 px-2" title="Tandai Sedang Diproses">▶ Proses</button>
-                                </form>
+                            <?php if ($isDep): ?>
+                                <?php if (in_array($st, ['baru', 'proses'], true)): ?>
+                                    <form method="post" class="d-inline" onsubmit="return confirm('ACC Deposit <?= agEsc(agRp((int) $t['package_amount'])) ?> untuk seller <?= agEsc($t['customer_name']) ?>? Saldo seller akan otomatis bertambah.');">
+                                        <input type="hidden" name="csrf" value="<?= agEsc($csrfToken) ?>">
+                                        <input type="hidden" name="action" value="acc_deposit">
+                                        <input type="hidden" name="id" value="<?= (int) $t['id'] ?>">
+                                        <button type="submit" class="btn btn-success btn-sm py-0 px-2 font-weight-bold" title="ACC & Tambah Saldo Seller">✅ ACC Deposit</button>
+                                    </form>
+                                    <form method="post" class="d-inline" onsubmit="return confirm('Tolak permintaan deposit <?= agEsc($t['ticket_no']) ?>?');">
+                                        <input type="hidden" name="csrf" value="<?= agEsc($csrfToken) ?>">
+                                        <input type="hidden" name="action" value="reject_deposit">
+                                        <input type="hidden" name="id" value="<?= (int) $t['id'] ?>">
+                                        <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2" title="Tolak Deposit">✖ Tolak</button>
+                                    </form>
+                                <?php endif; ?>
+                            <?php else: ?>
+                                <?php if ($st === 'baru'): ?>
+                                    <form method="post" class="d-inline">
+                                        <input type="hidden" name="csrf" value="<?= agEsc($csrfToken) ?>">
+                                        <input type="hidden" name="action" value="set_status">
+                                        <input type="hidden" name="id" value="<?= (int) $t['id'] ?>">
+                                        <input type="hidden" name="status" value="proses">
+                                        <button type="submit" class="btn btn-outline-primary btn-sm py-0 px-2" title="Tandai Sedang Diproses">▶ Proses</button>
+                                    </form>
+                                <?php endif; ?>
+                                <?php if ($st !== 'selesai'): ?>
+                                    <form method="post" class="d-inline">
+                                        <input type="hidden" name="csrf" value="<?= agEsc($csrfToken) ?>">
+                                        <input type="hidden" name="action" value="set_status">
+                                        <input type="hidden" name="id" value="<?= (int) $t['id'] ?>">
+                                        <input type="hidden" name="status" value="selesai">
+                                        <button type="submit" class="btn btn-outline-success btn-sm py-0 px-2" title="Tandai Selesai">✅ Selesai</button>
+                                    </form>
+                                <?php endif; ?>
+                                <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2"
+                                    onclick='openEditModal(<?= json_encode($t, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>)'
+                                    title="Edit Jadwal &amp; Teknisi">✏️</button>
                             <?php endif; ?>
-                            <?php if ($st !== 'selesai'): ?>
-                                <form method="post" class="d-inline">
-                                    <input type="hidden" name="csrf" value="<?= agEsc($csrfToken) ?>">
-                                    <input type="hidden" name="action" value="set_status">
-                                    <input type="hidden" name="id" value="<?= (int) $t['id'] ?>">
-                                    <input type="hidden" name="status" value="selesai">
-                                    <button type="submit" class="btn btn-outline-success btn-sm py-0 px-2" title="Tandai Selesai">✅ Selesai</button>
-                                </form>
-                            <?php endif; ?>
-                            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2"
-                                onclick='openEditModal(<?= json_encode($t, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>)'
-                                title="Edit Jadwal &amp; Teknisi">✏️</button>
                             <?php if ($waHref !== ''): ?>
-                                <a href="<?= agEsc($waHref) ?>" target="_blank" rel="noopener" class="btn btn-success btn-sm py-0 px-2" title="Chat WhatsApp Pelanggan">💬 WA</a>
+                                <a href="<?= agEsc($waHref) ?>" target="_blank" rel="noopener" class="btn btn-success btn-sm py-0 px-2" title="Chat WhatsApp">💬 WA</a>
                             <?php endif; ?>
                             <form method="post" class="d-inline" onsubmit="return confirm('Hapus agenda <?= agEsc($t['ticket_no']) ?>?');">
                                 <input type="hidden" name="csrf" value="<?= agEsc($csrfToken) ?>">

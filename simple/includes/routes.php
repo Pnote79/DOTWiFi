@@ -41,11 +41,18 @@ if (!function_exists('panelRoutes')) {
             'seller'     => ['file' => 'app/seller/dashboard.php', 'auth' => 'seller'],
             'seller/api' => ['file' => 'app/seller/generate.php',  'auth' => 'seller', 'json' => true],
 
+            /* Teknisi & Peta Jaringan (akses untuk teknisi dan admin) */
+            'teknisi'     => ['file' => 'app/teknisi/dashboard.php', 'auth' => 'teknisi'],
+            'teknisi/api' => ['file' => 'app/teknisi/api.php',       'auth' => 'teknisi', 'json' => true],
+
             /* Admin Dashboard */
-            'admin'          => ['file' => 'app/admin/dashboard/home.php',  'auth' => 'admin'],
-            'admin/agenda'   => ['file' => 'app/admin/agenda/index.php',    'auth' => 'admin'],
-            'admin/settings' => ['file' => 'app/admin/dashboard/index.php', 'auth' => 'admin'],
-            'admin/about'    => ['file' => 'app/admin/dashboard/about.php', 'auth' => 'admin'],
+            'admin'          => ['file' => 'app/admin/dashboard/home.php',   'auth' => 'admin'],
+            'admin/agenda'   => ['file' => 'app/admin/agenda/index.php',     'auth' => 'admin'],
+            'admin/map'      => ['file' => 'app/admin/map/index.php',        'auth' => 'admin'],
+            'admin/teknisi'  => ['file' => 'app/admin/teknisi/manage.php',   'auth' => 'admin'],
+            'admin/settings' => ['file' => 'app/admin/dashboard/index.php',  'auth' => 'admin'],
+            'admin/update'   => ['file' => 'app/admin/dashboard/update.php', 'auth' => 'admin'],
+            'admin/about'    => ['file' => 'app/admin/dashboard/about.php',  'auth' => 'admin'],
 
             /* Admin Income & Invoice (invoice mendukung tautan publik bertanda-tangan HMAC) */
             'admin/income'  => ['file' => 'app/admin/income/dashboard.php', 'auth' => 'admin'],
@@ -78,6 +85,7 @@ if (!function_exists('panelRoutes')) {
             /* Internal JSON APIs (pakai prefix virtual rpc/ agar tidak bentrok dengan folder fisik api/) */
             'rpc/sessions' => ['file' => 'api/sessions.php', 'auth' => 'admin', 'json' => true],
             'rpc/mikrotik' => ['file' => 'api/mikrotik.php', 'auth' => 'admin', 'json' => true],
+            'rpc/map'      => ['file' => 'app/teknisi/api.php', 'auth' => 'teknisi', 'json' => true],
             'api/sessions' => ['file' => 'api/sessions.php', 'auth' => 'admin', 'json' => true],
             'api/mikrotik' => ['file' => 'api/mikrotik.php', 'auth' => 'admin', 'json' => true],
         ];
@@ -89,10 +97,16 @@ if (!defined('URL_LOGIN'))  define('URL_LOGIN',  BASE_URL . '/login');
 if (!defined('URL_AUTH'))   define('URL_AUTH',   BASE_URL . '/do-login');
 if (!defined('URL_LOGOUT')) define('URL_LOGOUT', BASE_URL . '/logout');
 
-if (!defined('URL_HOME'))     define('URL_HOME',     BASE_URL . '/admin');
-if (!defined('URL_AGENDA'))   define('URL_AGENDA',   BASE_URL . '/admin/agenda');
-if (!defined('URL_SETTINGS')) define('URL_SETTINGS', BASE_URL . '/admin/settings');
-if (!defined('URL_ABOUT'))    define('URL_ABOUT',    BASE_URL . '/admin/about');
+if (!defined('URL_HOME'))          define('URL_HOME',          BASE_URL . '/admin');
+if (!defined('URL_AGENDA'))        define('URL_AGENDA',        BASE_URL . '/admin/agenda');
+if (!defined('URL_MAP'))           define('URL_MAP',           BASE_URL . '/admin/map');
+if (!defined('URL_ADMIN_TEKNISI')) define('URL_ADMIN_TEKNISI', BASE_URL . '/admin/teknisi');
+if (!defined('URL_TEKNISI'))       define('URL_TEKNISI',       BASE_URL . '/teknisi');
+if (!defined('URL_TEKNISI_API'))   define('URL_TEKNISI_API',   BASE_URL . '/teknisi/api');
+if (!defined('URL_API_MAP'))       define('URL_API_MAP',       BASE_URL . '/rpc/map');
+if (!defined('URL_SETTINGS'))      define('URL_SETTINGS',      BASE_URL . '/admin/settings');
+if (!defined('URL_UPDATE'))        define('URL_UPDATE',        BASE_URL . '/admin/update');
+if (!defined('URL_ABOUT'))         define('URL_ABOUT',         BASE_URL . '/admin/about');
 
 if (!defined('URL_INCOME_DASHBOARD')) define('URL_INCOME_DASHBOARD', BASE_URL . '/admin/income');
 if (!defined('URL_INCOME_LIST'))      define('URL_INCOME_LIST',      BASE_URL . '/admin/billing');

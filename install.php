@@ -221,7 +221,7 @@ function instBuildDatabases(array $form): array
             CREATE TABLE IF NOT EXISTS app_settings (
                 \"key\"      TEXT PRIMARY KEY,
                 \"value\"    TEXT NOT NULL DEFAULT '',
-                updated_at   DATETIME DEFAULT CURRENT_TIMESTAMP
+                updated_at   DATETIME DEFAULT (datetime('now', '+7 hours'))
             )
         ");
         $appPdo->exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_app_settings_key ON app_settings("key")');
@@ -240,7 +240,7 @@ function instBuildDatabases(array $form): array
                 queue_parent    TEXT NOT NULL DEFAULT '',
                 hotspot_profile TEXT NOT NULL DEFAULT '',
                 is_active       INTEGER NOT NULL DEFAULT 1,
-                created_at      DATETIME DEFAULT CURRENT_TIMESTAMP
+                created_at      DATETIME DEFAULT (datetime('now', '+7 hours'))
             )
         ");
 
@@ -252,7 +252,7 @@ function instBuildDatabases(array $form): array
                 max_limit  TEXT NOT NULL DEFAULT '0/0',
                 comment    TEXT NOT NULL DEFAULT '',
                 is_default INTEGER NOT NULL DEFAULT 0,
-                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                updated_at DATETIME DEFAULT (datetime('now', '+7 hours'))
             )
         ");
 
@@ -261,16 +261,63 @@ function instBuildDatabases(array $form): array
                 id            INTEGER PRIMARY KEY AUTOINCREMENT,
                 username      TEXT NOT NULL UNIQUE,
                 password_hash TEXT NOT NULL,
-                role          TEXT NOT NULL DEFAULT 'seller' CHECK (role IN ('admin','seller')),
+                role          TEXT NOT NULL DEFAULT 'seller' CHECK (role IN ('admin','seller','teknisi')),
                 phone         TEXT NOT NULL DEFAULT '',
                 telegram      TEXT NOT NULL DEFAULT '',
                 chat_id       TEXT NOT NULL DEFAULT '',
                 balance       INTEGER NOT NULL DEFAULT 0,
                 is_active     INTEGER NOT NULL DEFAULT 1,
-                created_at    DATETIME DEFAULT CURRENT_TIMESTAMP
+                created_at    DATETIME DEFAULT (datetime('now', '+7 hours'))
             )
         ");
         $appPdo->exec('CREATE INDEX IF NOT EXISTS idx_users_role ON users(role)');
+
+        $appPdo->exec("
+            CREATE TABLE IF NOT EXISTS netmap_nodes (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                code        TEXT NOT NULL DEFAULT '',
+                name        TEXT NOT NULL,
+                type        TEXT NOT NULL CHECK (type IN ('server','odc','odp','tiang','ap','pelanggan')),
+                parent_id   INTEGER DEFAULT NULL,
+                lat         REAL NOT NULL,
+                lng         REAL NOT NULL,
+                capacity    INTEGER NOT NULL DEFAULT 0,
+                port_no     INTEGER NOT NULL DEFAULT 0,
+                splitter    TEXT NOT NULL DEFAULT '',
+                status      TEXT NOT NULL DEFAULT 'aktif' CHECK (status IN ('aktif','gangguan','maintenance','nonaktif')),
+                address     TEXT NOT NULL DEFAULT '',
+                phone       TEXT NOT NULL DEFAULT '',
+                ip_address  TEXT NOT NULL DEFAULT '',
+                pppoe_user  TEXT NOT NULL DEFAULT '',
+                optical_rx  TEXT NOT NULL DEFAULT '',
+                notes       TEXT NOT NULL DEFAULT '',
+                updated_by  TEXT NOT NULL DEFAULT '',
+                created_at  DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours')),
+                updated_at  DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours'))
+            )
+        ");
+        $appPdo->exec('CREATE INDEX IF NOT EXISTS idx_netmap_nodes_type ON netmap_nodes(type, status)');
+        $appPdo->exec('CREATE INDEX IF NOT EXISTS idx_netmap_nodes_parent ON netmap_nodes(parent_id)');
+
+        $appPdo->exec("
+            CREATE TABLE IF NOT EXISTS netmap_links (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                name         TEXT NOT NULL DEFAULT '',
+                link_type    TEXT NOT NULL DEFAULT 'distribusi' CHECK (link_type IN ('backbone','distribusi','dropcore','wireless')),
+                from_node_id INTEGER DEFAULT NULL,
+                to_node_id   INTEGER DEFAULT NULL,
+                points_json  TEXT NOT NULL DEFAULT '[]',
+                length_m     REAL NOT NULL DEFAULT 0,
+                core_info    TEXT NOT NULL DEFAULT '',
+                color        TEXT NOT NULL DEFAULT '',
+                status       TEXT NOT NULL DEFAULT 'aktif' CHECK (status IN ('aktif','gangguan','maintenance')),
+                notes        TEXT NOT NULL DEFAULT '',
+                updated_by   TEXT NOT NULL DEFAULT '',
+                created_at   DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours')),
+                updated_at   DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours'))
+            )
+        ");
+        $appPdo->exec('CREATE INDEX IF NOT EXISTS idx_netmap_links_type ON netmap_links(link_type, status)');
 
         $appPdo->exec("
             CREATE TABLE IF NOT EXISTS profiles (
@@ -301,7 +348,7 @@ function instBuildDatabases(array $form): array
                 balance_after INTEGER NOT NULL,
                 message       TEXT NOT NULL DEFAULT '',
                 is_read       INTEGER NOT NULL DEFAULT 0,
-                created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+                created_at    DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours'))
             )
         ");
         $appPdo->exec('CREATE INDEX IF NOT EXISTS idx_topup_user ON topup_logs(user_id)');
@@ -322,7 +369,7 @@ function instBuildDatabases(array $form): array
                 balance_after  INTEGER NOT NULL DEFAULT 0,
                 limit_bytes    INTEGER NOT NULL DEFAULT 0,
                 validity       TEXT NOT NULL DEFAULT '',
-                created_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+                created_at     DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours'))
             )
         ");
         $appPdo->exec('CREATE INDEX IF NOT EXISTS idx_svl_user_created ON seller_voucher_logs(user_id, created_at DESC)');
@@ -334,15 +381,38 @@ function instBuildDatabases(array $form): array
                 seller_name TEXT NOT NULL DEFAULT '',
                 message     TEXT NOT NULL DEFAULT '',
                 is_read     INTEGER NOT NULL DEFAULT 0,
-                created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+                created_at  DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours'))
             )
         ");
+
+        $appPdo->exec("
+            CREATE TABLE IF NOT EXISTS seller_billing_logs (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                receipt_no     TEXT NOT NULL UNIQUE,
+                user_id        INTEGER NOT NULL,
+                seller_name    TEXT NOT NULL,
+                queue_id       TEXT NOT NULL DEFAULT '',
+                customer_name  TEXT NOT NULL,
+                customer_id    TEXT NOT NULL DEFAULT '',
+                target_ip      TEXT NOT NULL DEFAULT '',
+                phone          TEXT NOT NULL DEFAULT '',
+                amount         INTEGER NOT NULL DEFAULT 0,
+                due_date_old   TEXT NOT NULL DEFAULT '',
+                due_date_new   TEXT NOT NULL DEFAULT '',
+                balance_before INTEGER NOT NULL DEFAULT 0,
+                balance_after  INTEGER NOT NULL DEFAULT 0,
+                invoice_url    TEXT NOT NULL DEFAULT '',
+                invoice_pdf    TEXT NOT NULL DEFAULT '',
+                created_at     DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours'))
+            )
+        ");
+        $appPdo->exec('CREATE INDEX IF NOT EXISTS idx_sbl_user_created ON seller_billing_logs(user_id, created_at DESC)');
 
         $appPdo->exec("
             CREATE TABLE IF NOT EXISTS agenda_tickets (
                 id             INTEGER PRIMARY KEY AUTOINCREMENT,
                 ticket_no      TEXT NOT NULL UNIQUE,
-                type           TEXT NOT NULL CHECK (type IN ('psb','trouble')),
+                type           TEXT NOT NULL CHECK (type IN ('psb','trouble','deposit')),
                 customer_name  TEXT NOT NULL,
                 phone          TEXT NOT NULL DEFAULT '',
                 address        TEXT NOT NULL DEFAULT '',
@@ -353,8 +423,8 @@ function instBuildDatabases(array $form): array
                 schedule_date  TEXT NOT NULL DEFAULT '',
                 technician     TEXT NOT NULL DEFAULT '',
                 source         TEXT NOT NULL DEFAULT 'portal',
-                created_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                updated_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+                created_at     DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours')),
+                updated_at     DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours'))
             )
         ");
         $appPdo->exec('CREATE INDEX IF NOT EXISTS idx_agenda_type_status ON agenda_tickets(type, status, created_at DESC)');
@@ -422,8 +492,8 @@ function instBuildDatabases(array $form): array
         ];
         $stSet = $appPdo->prepare(
             'INSERT INTO app_settings ("key", "value", updated_at)
-             VALUES (:k, :v, CURRENT_TIMESTAMP)
-             ON CONFLICT("key") DO UPDATE SET "value" = excluded."value", updated_at = CURRENT_TIMESTAMP'
+             VALUES (:k, :v, datetime(\'now\', \'+7 hours\'))
+             ON CONFLICT("key") DO UPDATE SET "value" = excluded."value", updated_at = datetime(\'now\', \'+7 hours\')'
         );
         foreach ($defaultSettings as $k => $v) {
             $stSet->execute([':k' => $k, ':v' => $v]);
@@ -485,8 +555,8 @@ function instBuildDatabases(array $form): array
             qr_image        TEXT NOT NULL DEFAULT '',
             voucher         TEXT NOT NULL DEFAULT '',
             expires_at      TEXT NOT NULL DEFAULT '',
-            created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            created_at      DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours')),
+            updated_at      DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours')),
             paid_at         DATETIME,
             settle_source   TEXT NOT NULL DEFAULT '',
             error           TEXT NOT NULL DEFAULT '',

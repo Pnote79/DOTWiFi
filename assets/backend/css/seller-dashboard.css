@@ -838,7 +838,7 @@ table.data-table tr:hover td { background: var(--surface-soft); }
     background: var(--surface);
     border-top: 1px solid var(--line);
     padding: 8px 6px calc(8px + env(safe-area-inset-bottom));
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 4px;
     box-shadow: 0 -6px 20px rgba(15, 23, 42, .08);
 }
@@ -884,25 +884,247 @@ table.data-table tr:hover td { background: var(--surface-soft); }
     }
 }
 
-/* ================= PRINT MODE (CETAK VOUCHER) ================= */
+/* ================= PRINT MODE (CETAK VOUCHER, KWITANSI & THERMAL 58MM) ================= */
+.thermal-print-area { display: none; }
+
 @media print {
     body * { visibility: hidden !important; }
-    #result-modal, #result-modal * { visibility: visible !important; }
-    #result-modal {
+
+    body:not(.print-receipt):not(.print-thermal) #result-modal,
+    body:not(.print-receipt):not(.print-thermal) #result-modal * { visibility: visible !important; }
+    body:not(.print-receipt):not(.print-thermal) #result-modal {
         position: static !important;
         background: #ffffff !important;
         display: block !important;
         padding: 0 !important;
     }
-    #result-modal .modal-box {
+    body:not(.print-receipt):not(.print-thermal) #result-modal .modal-box {
         box-shadow: none !important;
         border: 0 !important;
         max-width: 100% !important;
         max-height: none !important;
         padding: 0 !important;
     }
+
+    body.print-receipt #receipt-modal,
+    body.print-receipt #receipt-modal * { visibility: visible !important; }
+    body.print-receipt #receipt-modal {
+        position: static !important;
+        background: #ffffff !important;
+        display: block !important;
+        padding: 0 !important;
+    }
+    body.print-receipt #receipt-modal .modal-box {
+        box-shadow: none !important;
+        border: 0 !important;
+        max-width: 100% !important;
+        max-height: none !important;
+        margin: 0 auto !important;
+        padding: 0 !important;
+        background: #ffffff !important;
+        overflow: visible !important;
+    }
+    body.print-receipt .rc-sheet-scroll { padding: 0 !important; overflow: visible !important; }
+    body.print-receipt .inv-sheet {
+        border: 0 !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+    }
+
+    body.print-thermal #thermal-print-area,
+    body.print-thermal #thermal-print-area * { visibility: visible !important; }
+    body.print-thermal #thermal-print-area {
+        display: block !important;
+        position: fixed !important;
+        left: 0 !important;
+        top: 0 !important;
+        width: 54mm !important;
+        padding: 2mm !important;
+        background: #ffffff !important;
+        color: #000000 !important;
+        font-family: 'Courier New', Courier, monospace !important;
+        font-size: 11px !important;
+        line-height: 1.35 !important;
+    }
+    body.print-thermal .th-ticket { width: 100%; page-break-inside: avoid; }
+    body.print-thermal .th-center { text-align: center; }
+    body.print-thermal .th-title { font-size: 14px; font-weight: 800; letter-spacing: .5px; }
+    body.print-thermal .th-sub { font-size: 10px; }
+    body.print-thermal .th-badge { font-size: 11px; font-weight: 800; margin-top: 3px; }
+    body.print-thermal .th-lbl { font-size: 9.5px; margin-top: 2px; }
+    body.print-thermal .th-code { font-size: 20px; font-weight: 900; letter-spacing: 2px; margin: 4px 0; }
+    body.print-thermal .th-hr { border-top: 1px dashed #000; margin: 5px 0; }
+    body.print-thermal .th-kv { display: flex; justify-content: space-between; gap: 4px; font-size: 10.5px; }
+    body.print-thermal .th-kv span:last-child { text-align: right; font-weight: 700; }
+    body.print-thermal .th-total { font-size: 12px; font-weight: 800; }
+    body.print-thermal .th-foot { font-size: 10px; margin-top: 3px; }
+    body.print-thermal .th-url { font-size: 11px; font-weight: 800; word-break: break-all; margin: 2px 0; }
+    body.print-thermal .th-cut { text-align: center; margin: 8px 0; font-size: 10px; }
+
     .no-print { display: none !important; }
     .ticket-list { grid-template-columns: repeat(2, 1fr) !important; }
+}
+
+/* ================= CEK TAGIHAN & KWITANSI SELLER ================= */
+.bill-search-row {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 14px;
+}
+.bill-search-row input {
+    flex: 1;
+    min-width: 0;
+    padding: 11px 14px;
+    border-radius: 12px;
+    border: 1.5px solid var(--line-strong);
+    background: var(--surface-soft);
+    color: var(--ink);
+    font-size: 13.5px;
+    outline: none;
+}
+.bill-search-row input:focus { border-color: var(--blue); }
+.btn-bill-search {
+    padding: 0 18px;
+    border: 0;
+    border-radius: 12px;
+    background: linear-gradient(135deg, var(--blue), var(--cyan));
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 800;
+    cursor: pointer;
+    white-space: nowrap;
+    box-shadow: 0 6px 14px rgba(37, 99, 235, .25);
+}
+.btn-bill-search:disabled { opacity: .6; cursor: not-allowed; }
+
+.bill-results { display: grid; gap: 12px; }
+.bill-empty {
+    text-align: center;
+    padding: 20px 14px;
+    border-radius: 14px;
+    border: 1.5px dashed var(--line-strong);
+    background: var(--surface-soft);
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.bill-card {
+    border: 1.5px solid var(--line);
+    border-radius: 16px;
+    padding: 16px;
+    background: var(--surface-soft);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.bill-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+}
+.bill-name { font-size: 16px; font-weight: 800; color: var(--ink); }
+.bill-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.bill-sub .mono { font-family: var(--font-mono); font-size: 11.5px; }
+
+.bill-status {
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 800;
+    white-space: nowrap;
+}
+.bill-status.paid   { background: var(--green-soft); color: var(--green); }
+.bill-status.unpaid { background: var(--amber-soft); color: var(--amber); }
+.bill-status.isolir { background: var(--red-soft); color: var(--red); }
+
+.bill-meta-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+}
+@media (max-width: 640px) {
+    .bill-meta-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.bill-meta {
+    padding: 9px 11px;
+    border-radius: 10px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.bill-meta span { font-size: 10px; font-weight: 700; text-transform: uppercase; color: var(--muted); }
+.bill-meta strong { font-size: 13.5px; font-weight: 800; color: var(--ink); }
+.bill-meta strong.text-green { color: var(--green); }
+.bill-meta strong.text-blue  { color: var(--blue); }
+
+.bill-pay-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 11px 13px;
+    border-radius: 12px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+}
+.bill-pay-bar.paid { background: var(--green-soft); border-color: rgba(22, 163, 74, .25); }
+.bill-pay-bar.danger { background: var(--red-soft); border-color: rgba(225, 29, 72, .25); }
+.bill-pay-note { font-size: 12.5px; color: var(--ink-2); }
+.bill-pay-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.btn-pay-bill {
+    padding: 10px 16px;
+    border: 0;
+    border-radius: 11px;
+    background: linear-gradient(135deg, var(--green), #22c55e);
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 800;
+    cursor: pointer;
+    box-shadow: 0 8px 18px rgba(22, 163, 74, .28);
+}
+.btn-pay-bill:disabled { opacity: .6; cursor: not-allowed; }
+
+/* MODAL KWITANSI / INVOICE TERPUSAT (EMBED invoice.php) */
+.rc-sheet-modal {
+    max-width: 840px !important;
+    width: 100%;
+    height: 88vh;
+    max-height: 92vh;
+    padding: 0 !important;
+    overflow: hidden !important;
+    display: flex;
+    flex-direction: column;
+}
+.rc-sheet-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 14px;
+    background: var(--surface-soft);
+    border-bottom: 1px solid var(--line);
+    flex-shrink: 0;
+}
+.inv-bal-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--green-soft);
+    border: 1px solid rgba(22, 163, 74, .28);
+    font-size: 12px;
+    color: var(--green);
+}
+.rc-iframe {
+    width: 100%;
+    flex: 1 1 auto;
+    border: 0;
+    background: #f1f5f9;
 }
 
 /* ================= FILTER & STATUS VOUCHER MIKROTIK ================= */
@@ -1267,10 +1489,10 @@ body {
         width: 100% !important;
         z-index: 1200;
         display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(5, minmax(0, 1fr));
         align-items: center;
-        padding: 6px 10px calc(6px + env(safe-area-inset-bottom));
-        gap: 6px;
+        padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+        gap: 4px;
         background: rgba(255, 255, 255, .92);
         backdrop-filter: blur(16px);
         -webkit-backdrop-filter: blur(16px);

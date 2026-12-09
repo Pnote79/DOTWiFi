@@ -43,7 +43,7 @@ function paySettingsSchema(PDO $pdo): array
     }
 
     if (!$cols) {
-        $pdo->exec('CREATE TABLE IF NOT EXISTS app_settings ("key" TEXT PRIMARY KEY, value TEXT, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)');
+        $pdo->exec('CREATE TABLE IF NOT EXISTS app_settings ("key" TEXT PRIMARY KEY, value TEXT, updated_at DATETIME DEFAULT (datetime(\'now\', \'+7 hours\')))');
         return ['k' => 'key', 'v' => 'value', 'ts' => true];
     }
 
@@ -62,12 +62,12 @@ function payUpsertSetting(PDO $pdo, array $schema, string $k, string $v): void
 
     if ((int) $stChk->fetchColumn() > 0) {
         $sql = $schema['ts']
-            ? "UPDATE app_settings SET {$vCol} = :v, updated_at = CURRENT_TIMESTAMP WHERE {$kCol} = :k"
+            ? "UPDATE app_settings SET {$vCol} = :v, updated_at = datetime('now', '+7 hours') WHERE {$kCol} = :k"
             : "UPDATE app_settings SET {$vCol} = :v WHERE {$kCol} = :k";
         $pdo->prepare($sql)->execute([':k' => $k, ':v' => $v]);
     } else {
         $sql = $schema['ts']
-            ? "INSERT INTO app_settings ({$kCol}, {$vCol}, updated_at) VALUES (:k, :v, CURRENT_TIMESTAMP)"
+            ? "INSERT INTO app_settings ({$kCol}, {$vCol}, updated_at) VALUES (:k, :v, datetime('now', '+7 hours'))"
             : "INSERT INTO app_settings ({$kCol}, {$vCol}) VALUES (:k, :v)";
         $pdo->prepare($sql)->execute([':k' => $k, ':v' => $v]);
     }

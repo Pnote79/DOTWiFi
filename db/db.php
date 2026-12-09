@@ -1,6 +1,17 @@
 <?php
 declare(strict_types=1);
 
+if (date_default_timezone_get() !== 'Asia/Jakarta') {
+    date_default_timezone_set('Asia/Jakarta');
+}
+
+if (!function_exists('wibNow')) {
+    function wibNow(?int $timestamp = null): string
+    {
+        return date('Y-m-d H:i:s', $timestamp ?? time());
+    }
+}
+
 if (!function_exists('db')) {
     function db(): PDO
     {

@@ -36,7 +36,7 @@ try {
             balance_after INTEGER NOT NULL DEFAULT 0,
             message       TEXT NOT NULL DEFAULT '',
             is_read       INTEGER NOT NULL DEFAULT 0,
-            created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+            created_at    DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours'))
         )
     ");
 } catch (Throwable $e) {
@@ -137,7 +137,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($balance > 0 && $newId > 0) {
                 $pdo->prepare(
                     'INSERT INTO topup_logs (user_id, seller_name, amount, balance_after, message, is_read, created_at)
-                     VALUES (:uid, :name, :amt, :bal, :msg, 0, CURRENT_TIMESTAMP)'
+                     VALUES (:uid, :name, :amt, :bal, :msg, 0, datetime(\'now\', \'+7 hours\'))'
                 )->execute([
                     ':uid'  => $newId,
                     ':name' => $username,
@@ -261,7 +261,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $logNote = $message !== '' ? $message : ($mode === 'deduct' ? 'Koreksi / potong saldo oleh admin' : 'Top up saldo oleh admin');
             $pdo->prepare(
                 'INSERT INTO topup_logs (user_id, seller_name, amount, balance_after, message, is_read, created_at)
-                 VALUES (:uid, :name, :amt, :bal, :msg, 0, CURRENT_TIMESTAMP)'
+                 VALUES (:uid, :name, :amt, :bal, :msg, 0, datetime(\'now\', \'+7 hours\'))'
             )->execute([
                 ':uid'  => $id,
                 ':name' => (string) $seller['username'],

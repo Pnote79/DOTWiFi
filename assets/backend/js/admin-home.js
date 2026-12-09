@@ -100,7 +100,7 @@
 
     /* ---------- CLOCK (langsung tampil saat load) ---------- */
     function tickClock() {
-        $('#clock').text(new Date().toLocaleTimeString('id-ID'));
+        $('#clock').text(new Date().toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' WIB');
     }
     tickClock();
     setInterval(tickClock, 1000);
@@ -263,7 +263,7 @@
                 if (!trafficChart) return;
                 const rx  = Number(d.rx) || 0;
                 const tx  = Number(d.tx) || 0;
-                const now = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                const now = new Date().toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
                 if (trafficChart.data.labels.length >= 30) {
                     trafficChart.data.labels.shift();

@@ -973,13 +973,15 @@
       .card-footer { padding: 9px 12px; font-size: 10.5px; }
     }
 
+    .thermal-print-area { display: none; }
+
     @media print {
-      body:not(.print-voucher) > *:not(#invoice-modal) { display: none !important; }
-      body:not(.print-voucher) #invoice-modal { position: static !important; display: block !important; background: #ffffff !important; padding: 0 !important; }
-      body:not(.print-voucher) #invoice-modal .modal-box.modal-sheet { max-width: 100% !important; max-height: none !important; box-shadow: none !important; background: #ffffff !important; }
-      body:not(.print-voucher) .sheet-topbar { display: none !important; }
-      body:not(.print-voucher) .sheet-scroll { padding: 0 !important; max-height: none !important; overflow: visible !important; }
-      body:not(.print-voucher) .inv-sheet { box-shadow: none !important; border: 0 !important; border-radius: 0 !important; }
+      body:not(.print-voucher):not(.print-thermal) > *:not(#invoice-modal) { display: none !important; }
+      body:not(.print-voucher):not(.print-thermal) #invoice-modal { position: static !important; display: block !important; background: #ffffff !important; padding: 0 !important; }
+      body:not(.print-voucher):not(.print-thermal) #invoice-modal .modal-box.modal-sheet { max-width: 100% !important; max-height: none !important; box-shadow: none !important; background: #ffffff !important; }
+      body:not(.print-voucher):not(.print-thermal) .sheet-topbar { display: none !important; }
+      body:not(.print-voucher):not(.print-thermal) .sheet-scroll { padding: 0 !important; max-height: none !important; overflow: visible !important; }
+      body:not(.print-voucher):not(.print-thermal) .inv-sheet { box-shadow: none !important; border: 0 !important; border-radius: 0 !important; }
 
       body.print-voucher > *:not(#qris-modal) { display: none !important; }
       body.print-voucher #qris-modal { position: static !important; display: block !important; background: #ffffff !important; padding: 0 !important; }
@@ -988,6 +990,31 @@
       body.print-voucher #qris-pending-pane,
       body.print-voucher .vc-actions { display: none !important; }
       body.print-voucher .vc-ticket-card { box-shadow: none !important; border: 1px solid #cbd5e1 !important; }
+
+      body.print-thermal > *:not(#thermal-print-area) { display: none !important; }
+      body.print-thermal #thermal-print-area {
+        display: block !important;
+        width: 54mm !important;
+        padding: 2mm !important;
+        margin: 0 !important;
+        background: #ffffff !important;
+        color: #000000 !important;
+        font-family: 'Courier New', Courier, monospace !important;
+        font-size: 11px !important;
+        line-height: 1.35 !important;
+      }
+      body.print-thermal .th-center { text-align: center; }
+      body.print-thermal .th-title { font-size: 14px; font-weight: 800; letter-spacing: .5px; }
+      body.print-thermal .th-sub { font-size: 10px; }
+      body.print-thermal .th-badge { font-size: 11px; font-weight: 800; margin-top: 3px; }
+      body.print-thermal .th-lbl { font-size: 9.5px; margin-top: 2px; }
+      body.print-thermal .th-code { font-size: 20px; font-weight: 900; letter-spacing: 2px; margin: 4px 0; }
+      body.print-thermal .th-hr { border-top: 1px dashed #000; margin: 5px 0; }
+      body.print-thermal .th-kv { display: flex; justify-content: space-between; gap: 4px; font-size: 10.5px; }
+      body.print-thermal .th-kv span:last-child { text-align: right; font-weight: 700; }
+      body.print-thermal .th-total { font-size: 12px; font-weight: 800; }
+      body.print-thermal .th-foot { font-size: 10px; margin-top: 3px; }
+      body.print-thermal .th-url { font-size: 11px; font-weight: 800; word-break: break-all; margin: 2px 0; }
     }
   </style>
 </head>
@@ -1004,7 +1031,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-name"><span class="kw">KWH</span><span class="hs">otspot</span></div>
+          <div class="brand-name" id="brand-logo-text"><span class="kw">KWH</span><span class="hs">otspot</span></div>
           <div class="brand-sub">Portal Layanan &amp; Tagihan Wi-Fi</div>
         </div>
       </div>
@@ -1129,29 +1156,32 @@
       <span id="footer-info">KWHotspot · Layanan 24/7</span>
       <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
         <button class="link-btn hidden" id="btn-back-mybill" type="button">← Tagihan Saya</button>
-        <a class="link-btn" href="hotspot/index.html">Login Hotspot</a>
+        <a class="link-btn" id="link-hotspot-login" href="http://hotspot.local">Login Hotspot</a>
         <a class="link-btn" href="simple/login">Panel Admin</a>
       </div>
     </footer>
   </main>
 
-  <!-- ==================== MODAL 1: INVOICE / KWITANSI (STYLE INCOME) ==================== -->
+  <!-- ==================== MODAL 1: INVOICE / KWITANSI TERPUSAT ==================== -->
   <div class="modal-overlay" id="invoice-modal" role="dialog" aria-modal="true" aria-labelledby="invoice-doc-title">
     <section class="modal-box modal-sheet">
       <div class="sheet-topbar">
         <div class="sheet-topbar-actions">
           <button class="sheet-btn pdf" id="invoice-pdf-button" type="button">📥 Download PDF</button>
           <button class="sheet-btn" id="invoice-print-button" type="button">🖨️ Cetak</button>
+          <button class="sheet-btn" id="invoice-thermal-button" type="button" style="background:#0f172a;color:#fff;border-color:#0f172a;">🧾 Thermal</button>
           <button class="sheet-btn qris" id="invoice-qris-button" type="button">📱 Bayar QRIS</button>
         </div>
         <button class="modal-close" style="position:static;" data-close="invoice-modal" type="button" aria-label="Tutup">&times;</button>
       </div>
 
-      <div class="sheet-scroll">
+      <iframe id="invoice-unified-frame" class="hidden" title="Invoice / Kwitansi" style="width:100%;height:76vh;border:0;background:#f1f5f9;"></iframe>
+
+      <div class="sheet-scroll" id="invoice-local-scroll">
         <article class="inv-sheet" id="inv-sheet-card">
           <header class="inv-hd">
             <div>
-              <div class="inv-brand"><span style="color:#ef4444;">KWH</span><span style="color:#ffffff;">otspot</span></div>
+              <div class="inv-brand" id="inv-brand-logo"><span style="color:#ef4444;">KWH</span><span style="color:#ffffff;">otspot</span></div>
               <div class="inv-brand-sub">Layanan Internet Wi-Fi &amp; Broadband Cepat</div>
               <div class="inv-brand-meta">Koneksi Stabil · Dukungan Cepat · Billing Otomatis</div>
             </div>
@@ -1213,7 +1243,7 @@
             <div class="inv-note-box" id="inv-note-box"></div>
 
             <footer class="inv-foot">
-              <span>KWHotspot · Billing Otomatis</span>
+              <span id="inv-foot-brand">KWHotspot · Billing Otomatis</span>
               <span>Dicetak <span id="doc-foot-issued">-</span></span>
             </footer>
           </div>
@@ -1343,15 +1373,14 @@
 
       <div id="qris-voucher-pane" class="hidden">
         <article class="vc-ticket-card">
-          <header class="vc-ticket-hd">
+          <header class="vc-ticket-hd" id="vc-ticket-hd">
             <div>
-              <div class="vc-brand"><span style="color:#ef4444;">KWH</span><span style="color:#ffffff;">otspot</span></div>
-              <div class="vc-brand-sub">Voucher Wi-Fi Hotspot</div>
+              <div class="vc-brand" id="vc-brand-logo"><span style="color:#ef4444;">KWH</span><span style="color:#ffffff;">otspot</span></div>
+              <div class="vc-brand-sub" id="vc-brand-sub">Voucher Wi-Fi Hotspot</div>
             </div>
-            <span class="vc-paid-badge">✔ LUNAS</span>
           </header>
           <div class="vc-ticket-body">
-            <div class="vc-code-lbl">Kode Voucher</div>
+            <div class="vc-code-lbl" id="vc-code-lbl">Kode Voucher</div>
             <button type="button" class="vc-code-pill" id="qris-voucher-code" title="Klik untuk menyalin">-</button>
             <div class="vc-meta-grid">
               <div class="vc-meta-item"><span>Paket</span><strong id="vc-meta-paket">-</strong></div>
@@ -1359,7 +1388,7 @@
               <div class="vc-meta-item"><span>Nominal</span><strong id="vc-meta-price">-</strong></div>
               <div class="vc-meta-item"><span>Tanggal</span><strong id="vc-meta-date">-</strong></div>
             </div>
-            <div class="vc-foot-tip">Masukkan kode di atas pada halaman Login Hotspot KWHotspot.</div>
+            <div class="vc-foot-tip" id="vc-foot-tip">Masukkan kode di atas pada halaman Login Hotspot.</div>
           </div>
         </article>
 
@@ -1367,11 +1396,14 @@
           <button type="button" class="btn btn-primary" id="btn-copy-voucher">📋 Salin Kode</button>
           <button type="button" class="btn btn-soft" id="btn-pdf-voucher">📥 Download PDF</button>
           <button type="button" class="btn btn-outline" id="btn-print-voucher">🖨️ Cetak</button>
-          <button type="button" class="btn btn-wa" id="btn-wa-voucher">💬 Share WA</button>
+          <button type="button" class="btn btn-outline" id="btn-thermal-voucher" style="background:#0f172a;color:#fff;border-color:#0f172a;">🧾 Thermal</button>
+          <button type="button" class="btn btn-wa" id="btn-wa-voucher" style="grid-column:1 / -1;">💬 Share WA</button>
         </div>
       </div>
     </section>
   </div>
+
+  <div id="thermal-print-area" class="thermal-print-area" aria-hidden="true"></div>
 
 <script>
 (function () {
@@ -1381,6 +1413,54 @@
   const API_URL  = APP_CFG.api_url || 'Tagihan/index.php';
   const PPP_URL  = 'shop/ppp.php';
   const ADMIN_WA = '6288216096137';
+  const HOTSPOT_DNS = String(APP_CFG.mt_dns || '').replace(/^https?:\/\//i, '').replace(/\/+$/, '') || 'hotspot.local';
+  const HOTSPOT_LOGIN_URL = APP_CFG.hotspot_login || ('http://' + HOTSPOT_DNS);
+  function splitBrandParts(raw, dnHint, nsHint) {
+    if (dnHint) return { dn: String(dnHint), ns: String(nsHint || ''), plain: String(dnHint) + String(nsHint || '') };
+    const s = String(raw || 'KWH@otspot').trim();
+    if (s.includes('@')) {
+      const i = s.indexOf('@');
+      const a = s.slice(0, i).trim() || 'DOiT';
+      const b = s.slice(i + 1).trim();
+      return { dn: a, ns: b, plain: a + b };
+    }
+    if (s.includes(' ')) {
+      const i = s.indexOf(' ');
+      return { dn: s.slice(0, i), ns: s.slice(i), plain: s };
+    }
+    if (s.length > 3) return { dn: s.slice(0, 3), ns: s.slice(3), plain: s };
+    return { dn: s || 'KWH', ns: '', plain: s || 'KWHotspot' };
+  }
+  const BRAND_PARTS = splitBrandParts(APP_CFG.brand_raw || APP_CFG.brand_name, APP_CFG.brand_dn, APP_CFG.brand_ns);
+  const BRAND_DN    = BRAND_PARTS.dn;
+  const BRAND_NS    = BRAND_PARTS.ns;
+  const BRAND_NAME  = String(APP_CFG.brand_name || BRAND_PARTS.plain || 'KWHotspot').replace(/@+/g, '').trim() || 'KWHotspot';
+  const VC_TPL_RAW  = (APP_CFG.voucher_tpl && typeof APP_CFG.voucher_tpl === 'object') ? APP_CFG.voucher_tpl : {};
+  const VC_TH_RAW   = (VC_TPL_RAW.theme && typeof VC_TPL_RAW.theme === 'object') ? VC_TPL_RAW.theme : {};
+  const VC_TPL = {
+    hd_bg:          VC_TH_RAW.hd_bg || 'linear-gradient(135deg, #0f172a 0%, #1e293b 100%)',
+    hd_text:        VC_TH_RAW.hd_text || '#ffffff',
+    hd_sub:         VC_TH_RAW.hd_sub || '#cbd5e1',
+    brand_accent:   VC_TH_RAW.brand_accent || '#ef4444',
+    vc_accent:      VC_TH_RAW.vc_accent || VC_TH_RAW.paid_color || '#0f172a',
+    vc_soft:        VC_TH_RAW.vc_soft || VC_TH_RAW.paid_soft || '#f1f5f9',
+    paid_color:     VC_TH_RAW.vc_accent || VC_TH_RAW.paid_color || '#0f172a',
+    paid_soft:      VC_TH_RAW.vc_soft || VC_TH_RAW.paid_soft || '#f1f5f9',
+    pdf_hd:         VC_TH_RAW.pdf_hd || '0.06 0.11 0.22',
+    pdf_hd_light:   Boolean(VC_TH_RAW.pdf_hd_light),
+    pdf_vc_accent:  VC_TH_RAW.pdf_vc_accent || VC_TH_RAW.pdf_paid || '0.06 0.11 0.22',
+    pdf_vc_soft:    VC_TH_RAW.pdf_vc_soft || '0.95 0.96 0.98',
+    pdf_paid:       VC_TH_RAW.pdf_vc_accent || VC_TH_RAW.pdf_paid || '0.06 0.11 0.22',
+    subtitle:       VC_TPL_RAW.subtitle || 'Voucher Wi-Fi Hotspot',
+    code_label:     VC_TPL_RAW.code_label || 'Kode Voucher',
+    footer_tip:     VC_TPL_RAW.footer_tip || 'Login Hotspot: {dns}',
+    thermal_footer: VC_TPL_RAW.thermal_footer || 'Terima kasih · Selamat berselancar'
+  };
+  function resolveVcTip() {
+    return String(VC_TPL.footer_tip || 'Login Hotspot: {dns}')
+      .replace(/\{dns\}/g, HOTSPOT_LOGIN_URL)
+      .replace(/\{brand\}/g, BRAND_NAME);
+  }
 
   const FALLBACK_PAKET = {
     hotspot: [
@@ -1557,8 +1637,18 @@
 
   function formatIssuedWib() {
     const now = new Date();
-    const pad = (n) => String(n).padStart(2, '0');
-    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    try {
+      const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Jakarta',
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', hour12: false
+      }).formatToParts(now);
+      const get = (t) => (parts.find((p) => p.type === t) || {}).value || '00';
+      return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}`;
+    } catch {
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    }
   }
 
   function makeDocNumber(isPaid, clientId) {
@@ -1603,6 +1693,31 @@
     activeModalClient = clientData;
     const doc = buildDocFromClient(clientData);
     const isPaid = doc.isPaid;
+
+    // Jika tersedia URL terpusat dari simple/invoice (mengikuti tema & tag admin), tampilkan langsung
+    const uniFrame = byId('invoice-unified-frame');
+    const localScroll = byId('invoice-local-scroll');
+    const embedUrl = clientData && (clientData.invoice_embed_url || (clientData.invoice_url ? (clientData.invoice_url + '&embed=1') : ''));
+    if (uniFrame && localScroll && embedUrl) {
+      uniFrame.src = embedUrl;
+      uniFrame.classList.remove('hidden');
+      localScroll.classList.add('hidden');
+      // Sembunyikan tombol duplikat di bar luar karena invoice.php sudah membawa toolbar PDF/Cetak/Thermal/WA
+      byId('invoice-pdf-button').classList.add('hidden');
+      byId('invoice-print-button').classList.add('hidden');
+      byId('invoice-thermal-button').classList.add('hidden');
+      byId('invoice-qris-button').classList.toggle('hidden', isPaid || !doc.queueId);
+      return;
+    }
+
+    if (uniFrame && localScroll) {
+      uniFrame.classList.add('hidden');
+      localScroll.classList.remove('hidden');
+      byId('invoice-pdf-button').classList.remove('hidden');
+      byId('invoice-print-button').classList.remove('hidden');
+      byId('invoice-thermal-button').classList.remove('hidden');
+    }
+
     const sheet = byId('inv-sheet-card');
     sheet.classList.toggle('is-paid', isPaid);
 
@@ -1721,8 +1836,8 @@
     pdfRect(0, 722, pageW, 120, navyFill, '');
     pdfRect(0, 717, pageW, 5, isPaid ? '0.09 0.64 0.29' : blueFill, '');
 
-    pdfText(mL, 796, 'KWH', 22, true, brandRed);
-    pdfText(mL + pdfTextWidth('KWH', 22, true), 796, 'otspot', 22, true, white);
+    pdfText(mL, 796, BRAND_DN, 22, true, brandRed);
+    if (BRAND_NS) pdfText(mL + pdfTextWidth(BRAND_DN, 22, true), 796, BRAND_NS, 22, true, white);
     pdfText(mL, 774, 'Layanan Internet Wi-Fi & Broadband Cepat', 10, false, '0.78 0.84 0.94');
     pdfText(mL, 756, 'Koneksi Stabil  |  Dukungan Cepat  |  Billing Otomatis', 8.8, false, '0.62 0.70 0.82');
 
@@ -1986,15 +2101,17 @@
     const m = 22.0;
     const cW = pageW - (m * 2);
 
-    const navy = '0.06 0.11 0.22';
-    const green = '0.09 0.64 0.29';
-    const softGreen = '0.94 0.99 0.96';
+    const navy = VC_TPL.pdf_hd || '0.06 0.11 0.22';
+    const green = VC_TPL.pdf_vc_accent || VC_TPL.pdf_paid || '0.06 0.11 0.22';
+    const softGreen = VC_TPL.pdf_vc_soft || '0.95 0.96 0.98';
     const softBox = '0.97 0.98 0.99';
     const border = '0.86 0.89 0.93';
     const dark = '0.06 0.09 0.16';
     const muted = '0.39 0.45 0.55';
     const white = '1 1 1';
-    const red = '0.94 0.27 0.27';
+    const hdTitleCol = VC_TPL.pdf_hd_light ? dark : white;
+    const hdSubCol   = VC_TPL.pdf_hd_light ? muted : '0.78 0.84 0.94';
+    const red = VC_TPL.pdf_hd_light ? '0.15 0.39 0.92' : '0.94 0.27 0.27';
 
     const parts = [];
     const r = (x, y, w, h, fill, stroke, lw = 0.8) => {
@@ -2014,14 +2131,12 @@
     // Header
     r(0, pageH - 76, pageW, 76, navy, '');
     r(0, pageH - 80, pageW, 4, green, '');
-    t(m, pageH - 36, 'KWH', 18, true, red);
-    t(m + pdfTextWidth('KWH', 18, true), pageH - 36, 'otspot', 18, true, white);
-    t(m, pageH - 54, 'Voucher Wi-Fi Hotspot', 8.5, false, '0.78 0.84 0.94');
-    r(pageW - m - 58, pageH - 46, 58, 18, green, '');
-    t(pageW - m - 29, pageH - 40, 'LUNAS', 8.5, true, white, 'center');
+    t(m, pageH - 36, BRAND_DN, 18, true, red);
+    if (BRAND_NS) t(m + pdfTextWidth(BRAND_DN, 18, true), pageH - 36, BRAND_NS, 18, true, hdTitleCol);
+    t(m, pageH - 54, VC_TPL.subtitle, 8.5, false, hdSubCol);
 
     // Code Box
-    t(pageW / 2, pageH - 108, 'KODE VOUCHER', 8.5, true, muted, 'center');
+    t(pageW / 2, pageH - 108, String(VC_TPL.code_label || 'KODE VOUCHER').toUpperCase(), 8.5, true, muted, 'center');
     r(m, pageH - 166, cW, 48, softGreen, green, 1.5);
     t(pageW / 2, pageH - 150, vc.code, 22, true, green, 'center');
 
@@ -2044,12 +2159,12 @@
     // Guide
     r(m, pageH - 354, cW, 48, '1 1 1', border, 0.7);
     t(pageW / 2, pageH - 324, 'Cara Pakai:', 8.5, true, dark, 'center');
-    t(pageW / 2, pageH - 338, 'Hubungkan ke Wi-Fi KWHotspot lalu masukkan', 8, false, muted, 'center');
+    t(pageW / 2, pageH - 338, 'Buka ' + HOTSPOT_LOGIN_URL + ' lalu masukkan', 8, false, muted, 'center');
     t(pageW / 2, pageH - 349, 'kode voucher di atas pada halaman login.', 8, false, muted, 'center');
 
     // Footer
     l(m, 38, pageW - m, 38, border, 0.7);
-    t(pageW / 2, 22, 'KWHotspot - Tiket Voucher Elektronik', 7.8, false, muted, 'center');
+    t(pageW / 2, 22, BRAND_NAME + ' - Tiket Voucher Elektronik', 7.8, false, muted, 'center');
 
     const stream = parts.join('\n') + '\n';
     const objs = [
@@ -2100,15 +2215,16 @@
   async function shareVoucherWa(vc) {
     if (!vc || !vc.code) return;
     const msg = [
-      '*VOUCHER WI-FI KWHotspot*',
+      `*VOUCHER WI-FI ${BRAND_NAME}*`,
       '━━━━━━━━━━━━━━━━━━━━',
       `Kode Voucher : *${vc.code}*`,
       `Paket        : ${vc.paketName || '-'}`,
       `Masa Aktif   : ${vc.validity || '-'}`,
       `Nominal      : ${vc.amountRp > 0 ? formatRp(vc.amountRp) : '-'}`,
       `Tanggal      : ${vc.issuedAt} WIB`,
+      `Login        : ${HOTSPOT_LOGIN_URL}`,
       '',
-      'Masukkan kode di atas pada halaman Login Hotspot KWHotspot.'
+      `Masukkan kode di atas pada halaman Login Hotspot (${HOTSPOT_LOGIN_URL}).`
     ].join('\n');
 
     try {
@@ -2150,10 +2266,77 @@
     byId('vc-meta-valid').textContent     = issuedVoucherData.validity;
     byId('vc-meta-price').textContent     = issuedVoucherData.amountRp > 0 ? formatRp(issuedVoucherData.amountRp) : '-';
     byId('vc-meta-date').textContent      = issuedVoucherData.issuedAt;
+    if (byId('vc-foot-tip')) {
+      byId('vc-foot-tip').textContent = resolveVcTip();
+    }
 
     // Sembunyikan seluruh pane QRIS — tampilkan HANYA kartu voucher yang rapi & pro
     byId('qris-pending-pane').classList.add('hidden');
     byId('qris-voucher-pane').classList.remove('hidden');
+  }
+
+  function runThermalPrint(html) {
+    const area = byId('thermal-print-area');
+    if (!area) return;
+    area.innerHTML = html;
+    let st = document.getElementById('thermal-page-style');
+    if (!st) {
+      st = document.createElement('style');
+      st.id = 'thermal-page-style';
+      document.head.appendChild(st);
+    }
+    st.textContent = '@media print { @page { size: 58mm auto; margin: 0; } }';
+    document.body.classList.remove('print-voucher');
+    document.body.classList.add('print-thermal');
+    const cleanup = () => {
+      document.body.classList.remove('print-thermal');
+      if (st) st.textContent = '';
+    };
+    window.addEventListener('afterprint', cleanup, { once: true });
+    window.print();
+    setTimeout(cleanup, 1200);
+  }
+
+  function printInvoiceThermal(doc) {
+    if (!doc) return;
+    const isPaid = Boolean(doc.paid);
+    runThermalPrint(`
+      <div class="th-center th-title">${escHtml(BRAND_NAME)}</div>
+      <div class="th-center th-sub">${isPaid ? 'KWITANSI PEMBAYARAN' : 'INVOICE TAGIHAN'}</div>
+      <div class="th-center th-badge">${isPaid ? '*** LUNAS ***' : '*** BELUM BAYAR ***'}</div>
+      <div class="th-hr"></div>
+      <div class="th-kv"><span>No</span><span>${escHtml(doc.docNo || '-')}</span></div>
+      <div class="th-kv"><span>Pelanggan</span><span>${escHtml(doc.name || '-')}</span></div>
+      <div class="th-kv"><span>ID / IP</span><span>${escHtml(doc.clientId || doc.host || '-')}</span></div>
+      <div class="th-kv"><span>Periode</span><span>${escHtml(doc.period || '-')}</span></div>
+      <div class="th-kv"><span>${isPaid ? 'Aktif Sampai' : 'Jatuh Tempo'}</span><span>${escHtml(doc.dueDate || '-')}</span></div>
+      <div class="th-kv"><span>Cetak</span><span>${escHtml(doc.issuedAt || '-')}</span></div>
+      <div class="th-hr"></div>
+      <div class="th-kv th-total"><span>${isPaid ? 'TOTAL BAYAR' : 'TOTAL TAGIHAN'}</span><span>${escHtml(formatRp(doc.totalRp))}</span></div>
+      <div class="th-hr"></div>
+      <div class="th-center th-foot">${isPaid ? 'Pembayaran diterima. Layanan AKTIF.' : 'Mohon bayar sebelum jatuh tempo.'}</div>
+      <div class="th-center th-sub">Terima kasih</div>
+    `);
+  }
+
+  function printVoucherThermal(vc) {
+    if (!vc || !vc.code) return;
+    runThermalPrint(`
+      <div class="th-center th-title">${escHtml(BRAND_NAME)}</div>
+      <div class="th-center th-sub">${escHtml(String(VC_TPL.subtitle || 'VOUCHER WI-FI HOTSPOT').toUpperCase())}</div>
+      <div class="th-hr"></div>
+      <div class="th-center th-lbl">${escHtml(String(VC_TPL.code_label || 'KODE VOUCHER').toUpperCase())}</div>
+      <div class="th-center th-code">${escHtml(vc.code)}</div>
+      <div class="th-hr"></div>
+      <div class="th-kv"><span>Paket</span><span>${escHtml(vc.paketName || '-')}</span></div>
+      <div class="th-kv"><span>Masa Aktif</span><span>${escHtml(vc.validity || '-')}</span></div>
+      <div class="th-kv"><span>Nominal</span><span>${escHtml(vc.amountRp > 0 ? formatRp(vc.amountRp) : '-')}</span></div>
+      <div class="th-kv"><span>Tanggal</span><span>${escHtml(vc.issuedAt || '-')}</span></div>
+      <div class="th-hr"></div>
+      <div class="th-center th-foot">Login Hotspot:</div>
+      <div class="th-center th-url">${escHtml(HOTSPOT_LOGIN_URL)}</div>
+      <div class="th-center th-sub">${escHtml(VC_TPL.thermal_footer || 'Terima kasih')}</div>
+    `);
   }
 
   /* ==================== QRIS PAYMENT ONLY ==================== */
@@ -2306,7 +2489,13 @@
           renderInvoiceSheet(res);
           openModal(invoiceModal);
         });
-        byId('btn-search-pdf').addEventListener('click', () => downloadBillingPdf(buildDocFromClient(res)));
+        byId('btn-search-pdf').addEventListener('click', () => {
+          if (res.invoice_pdf) {
+            window.open(res.invoice_pdf, '_blank', 'noopener');
+            return;
+          }
+          downloadBillingPdf(buildDocFromClient(res));
+        });
       } else {
         box.innerHTML = `
           <div class="search-result-head">
@@ -2346,7 +2535,15 @@
     downloadBillingPdf(buildDocFromClient(activeModalClient));
   });
 
-  byId('invoice-print-button').addEventListener('click', () => window.print());
+  byId('invoice-print-button').addEventListener('click', () => {
+    document.body.classList.remove('print-voucher', 'print-thermal');
+    window.print();
+  });
+
+  byId('invoice-thermal-button').addEventListener('click', () => {
+    if (!activeModalClient) return;
+    printInvoiceThermal(buildDocFromClient(activeModalClient));
+  });
 
   byId('invoice-qris-button').addEventListener('click', () => {
     if (!activeModalClient) return;
@@ -2378,13 +2575,48 @@
   byId('qris-voucher-code').addEventListener('click', copyIssuedVoucher);
   byId('btn-pdf-voucher').addEventListener('click', () => downloadVoucherPdf(issuedVoucherData));
   byId('btn-print-voucher').addEventListener('click', () => {
+    document.body.classList.remove('print-thermal');
     document.body.classList.add('print-voucher');
     const cleanup = () => document.body.classList.remove('print-voucher');
     window.addEventListener('afterprint', cleanup, { once: true });
     window.print();
     setTimeout(cleanup, 1200);
   });
+  byId('btn-thermal-voucher').addEventListener('click', () => printVoucherThermal(issuedVoucherData));
   byId('btn-wa-voucher').addEventListener('click', () => shareVoucherWa(issuedVoucherData));
+
+  if (byId('link-hotspot-login')) {
+    byId('link-hotspot-login').href = HOTSPOT_LOGIN_URL;
+  }
+
+  (function applyBrandUi() {
+    document.title = 'Portal Layanan Wi-Fi — ' + BRAND_NAME;
+    if (byId('brand-logo-text')) {
+      byId('brand-logo-text').innerHTML = `<span class="kw">${escHtml(BRAND_DN)}</span><span class="hs">${escHtml(BRAND_NS)}</span>`;
+    }
+    const darkBrandHtml = `<span style="color:#ef4444;">${escHtml(BRAND_DN)}</span><span style="color:#ffffff;">${escHtml(BRAND_NS)}</span>`;
+    if (byId('inv-brand-logo')) byId('inv-brand-logo').innerHTML = darkBrandHtml;
+    if (byId('vc-brand-logo')) {
+      byId('vc-brand-logo').innerHTML = `<span style="color:${escHtml(VC_TPL.brand_accent)};">${escHtml(BRAND_DN)}</span><span style="color:${escHtml(VC_TPL.hd_text)};">${escHtml(BRAND_NS)}</span>`;
+    }
+    if (byId('vc-ticket-hd')) {
+      byId('vc-ticket-hd').style.background = VC_TPL.hd_bg;
+      byId('vc-ticket-hd').style.color = VC_TPL.hd_text;
+      byId('vc-ticket-hd').style.borderBottomColor = VC_TPL.vc_accent;
+    }
+    if (byId('vc-brand-sub')) {
+      byId('vc-brand-sub').textContent = VC_TPL.subtitle;
+      byId('vc-brand-sub').style.color = VC_TPL.hd_sub;
+    }
+    if (byId('vc-code-lbl')) byId('vc-code-lbl').textContent = VC_TPL.code_label;
+    if (byId('qris-voucher-code')) {
+      byId('qris-voucher-code').style.background = VC_TPL.vc_soft;
+      byId('qris-voucher-code').style.borderColor = VC_TPL.vc_accent;
+      byId('qris-voucher-code').style.color = VC_TPL.vc_accent;
+    }
+    if (byId('footer-info'))    byId('footer-info').textContent  = BRAND_NAME + ' · Layanan 24/7';
+    if (byId('inv-foot-brand')) byId('inv-foot-brand').textContent = BRAND_NAME + ' · Billing Otomatis';
+  })();
 
   document.querySelectorAll('.modal-close').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2718,6 +2950,10 @@
 
   byId('btn-download-pdf-main').addEventListener('click', () => {
     if (!currentClientData) return;
+    if (currentClientData.invoice_pdf) {
+      window.open(currentClientData.invoice_pdf, '_blank', 'noopener');
+      return;
+    }
     downloadBillingPdf(buildDocFromClient(currentClientData));
   });
 

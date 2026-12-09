@@ -167,7 +167,7 @@ function ensureQueueParentsTable(): void
             max_limit  TEXT NOT NULL DEFAULT \'0/0\',
             comment    TEXT NOT NULL DEFAULT \'\',
             is_default INTEGER NOT NULL DEFAULT 0,
-            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            updated_at DATETIME DEFAULT (datetime(\'now\', \'+7 hours\'))
         )'
     );
 }
@@ -215,10 +215,10 @@ function saveDefaultQueueParent(string $parentName, string $target = '0.0.0.0/0'
     if ($parentName !== '') {
         $st = $pdo->prepare(
             'INSERT INTO queue_parents (name, target, max_limit, comment, is_default, updated_at)
-             VALUES (:name, :target, :max_limit, :comment, 1, CURRENT_TIMESTAMP)
+             VALUES (:name, :target, :max_limit, :comment, 1, datetime(\'now\', \'+7 hours\'))
              ON CONFLICT(name) DO UPDATE SET
                 is_default = 1,
-                updated_at = CURRENT_TIMESTAMP'
+                updated_at = datetime(\'now\', \'+7 hours\')'
         );
         $st->execute([
             ':name'      => $parentName,
@@ -246,7 +246,7 @@ function upsertDbQueueParent(
     if ($dbId > 0) {
         $st = $pdo->prepare(
             'UPDATE queue_parents
-             SET name = :name, target = :target, max_limit = :max_limit, comment = :comment, updated_at = CURRENT_TIMESTAMP
+             SET name = :name, target = :target, max_limit = :max_limit, comment = :comment, updated_at = datetime(\'now\', \'+7 hours\')
              WHERE id = :id'
         );
         $st->execute([
@@ -263,7 +263,7 @@ function upsertDbQueueParent(
         if ($foundId > 0) {
             $st = $pdo->prepare(
                 'UPDATE queue_parents
-                 SET name = :name, target = :target, max_limit = :max_limit, comment = :comment, updated_at = CURRENT_TIMESTAMP
+                 SET name = :name, target = :target, max_limit = :max_limit, comment = :comment, updated_at = datetime(\'now\', \'+7 hours\')
                  WHERE id = :id'
             );
             $st->execute([
@@ -276,12 +276,12 @@ function upsertDbQueueParent(
         } else {
             $st = $pdo->prepare(
                 'INSERT INTO queue_parents (name, target, max_limit, comment, is_default, updated_at)
-                 VALUES (:name, :target, :max_limit, :comment, 0, CURRENT_TIMESTAMP)
+                 VALUES (:name, :target, :max_limit, :comment, 0, datetime(\'now\', \'+7 hours\'))
                  ON CONFLICT(name) DO UPDATE SET
                     target     = excluded.target,
                     max_limit  = excluded.max_limit,
                     comment    = excluded.comment,
-                    updated_at = CURRENT_TIMESTAMP'
+                    updated_at = datetime(\'now\', \'+7 hours\')'
             );
             $st->execute([
                 ':name'      => $name,
@@ -293,12 +293,12 @@ function upsertDbQueueParent(
     } else {
         $st = $pdo->prepare(
             'INSERT INTO queue_parents (name, target, max_limit, comment, is_default, updated_at)
-             VALUES (:name, :target, :max_limit, :comment, 0, CURRENT_TIMESTAMP)
+             VALUES (:name, :target, :max_limit, :comment, 0, datetime(\'now\', \'+7 hours\'))
              ON CONFLICT(name) DO UPDATE SET
                 target     = excluded.target,
                 max_limit  = excluded.max_limit,
                 comment    = excluded.comment,
-                updated_at = CURRENT_TIMESTAMP'
+                updated_at = datetime(\'now\', \'+7 hours\')'
         );
         $st->execute([
             ':name'      => $name,
@@ -389,16 +389,18 @@ function loadMemberProfilesFromDb(): array
     }
 }
 
-function invoiceSigningSecret(): string
-{
-    $parts = [
-        defined('ROUTER_PASS') ? (string) ROUTER_PASS : '',
-        defined('ROUTER_HOST') ? (string) ROUTER_HOST : '',
-        defined('PAYHOOK_WEBHOOK_SECRET') ? (string) PAYHOOK_WEBHOOK_SECRET : '',
-        __DIR__,
-        'DOiTWiFi-INV-v1',
-    ];
-    return hash('sha256', implode('|', $parts));
+if (!function_exists('invoiceSigningSecret')) {
+    function invoiceSigningSecret(): string
+    {
+        $parts = [
+            defined('ROUTER_PASS') ? (string) ROUTER_PASS : '',
+            defined('ROUTER_HOST') ? (string) ROUTER_HOST : '',
+            defined('PAYHOOK_WEBHOOK_SECRET') ? (string) PAYHOOK_WEBHOOK_SECRET : '',
+            __DIR__,
+            'DOiTWiFi-INV-v1',
+        ];
+        return hash('sha256', implode('|', $parts));
+    }
 }
 
 function normalizeWaDigits(string $phone): string
@@ -424,23 +426,37 @@ function buildRowInvoiceMeta(array $row): array
         9 => 'September', 10 => 'Oktober', 11 => 'November', 12 => 'Desember',
     ];
 
-    $rawBrand = (defined('HOTSPOT_DNS') && trim((string) HOTSPOT_DNS) !== '') ? trim((string) HOTSPOT_DNS) : 'DOiTWiFi';
+    if (!function_exists('invoiceLoadTemplateSettings')) {
+        if (!defined('INVOICE_LIB_ONLY')) {
+            define('INVOICE_LIB_ONLY', true);
+        }
+        require_once __DIR__ . '/invoice.php';
+    }
+    $tpl = invoiceLoadTemplateSettings();
+
+    $rawBrand = $tpl['inv_brand_name'] !== ''
+        ? $tpl['inv_brand_name']
+        : ((defined('HOTSPOT_DNS') && trim((string) HOTSPOT_DNS) !== '') ? trim((string) HOTSPOT_DNS) : 'DOiTWiFi');
     $brand    = preg_replace('/[\s@]+/', '', $rawBrand) ?: 'DOiTWiFi';
     $isPaid   = !empty($row['paid']);
     $period   = ($monthsId[(int) date('n')] ?? date('F')) . ' ' . date('Y');
-    $invNo    = 'INV-' . date('Ym') . '-' . strtoupper(substr(md5($row['name'] . '|' . $row['date']), 0, 5));
+    $prefix   = $isPaid ? ($tpl['inv_prefix_paid'] ?: 'KWT') : ($tpl['inv_prefix_unpaid'] ?: 'INV');
+    $invNo    = !empty($row['no'])
+        ? trim((string) $row['no'])
+        : ($prefix . '-' . date('Ym') . '-' . strtoupper(substr(md5(($row['name'] ?? '') . '|' . ($row['date'] ?? '')), 0, 5)));
 
     $payload = [
         'no'     => $invNo,
-        'name'   => (string) $row['name'],
-        'host'   => (string) ($row['host'] ?: $row['target']),
-        'phone'  => (string) $row['phone'],
-        'due'    => (string) ($row['date'] ?: '-'),
-        'amount' => (int) $row['amount'],
+        'name'   => (string) ($row['name'] ?? 'Pelanggan'),
+        'host'   => (string) (($row['host'] ?? '') ?: ($row['target'] ?? '-')),
+        'phone'  => (string) ($row['phone'] ?? ''),
+        'due'    => (string) (($row['date'] ?? '') ?: '-'),
+        'amount' => (int) ($row['amount'] ?? 0),
         'paid'   => $isPaid,
-        'status' => (string) $row['status'],
+        'status' => (string) ($row['status'] ?? ($isPaid ? 'l' : 'b')),
+        'seller' => trim((string) ($row['seller'] ?? '')),
         'period' => $period,
-        'issued' => date('Y-m-d H:i'),
+        'issued' => !empty($row['issued']) ? (string) $row['issued'] : date('Y-m-d H:i'),
     ];
 
     $json = (string) json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -449,35 +465,38 @@ function buildRowInvoiceMeta(array $row): array
 
     $scheme     = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
     $hostHeader = $_SERVER['HTTP_HOST'] ?? 'localhost';
-    $basePath   = URL_INVOICE;
+    $basePath   = defined('URL_INVOICE') ? URL_INVOICE : '/simple/invoice';
     $query      = 'd=' . rawurlencode($b64) . '&sig=' . rawurlencode($sig);
 
     $viewUrl    = $basePath . '?' . $query;
     $pdfDlUrl   = $viewUrl . '&mode=pdf&dl=1';
     $fullPdfUrl = $scheme . '://' . $hostHeader . $viewUrl . '&mode=pdf';
 
-    $safeFile = preg_replace('/[^A-Za-z0-9\-_]+/', '_', ($isPaid ? 'Kwitansi-' : 'Invoice-') . $row['name'] . '-' . date('Ym')) ?? 'Invoice';
+    $safeFile = preg_replace('/[^A-Za-z0-9\-_]+/', '_', ($isPaid ? ($prefix . '-') : ($prefix . '-')) . ($row['name'] ?? 'Pelanggan') . '-' . date('Ym')) ?? 'Invoice';
     $pdfName  = trim($safeFile, '_') . '.pdf';
 
-    $waMsg = ($isPaid
-        ? "*KWITANSI PEMBAYARAN LUNAS - {$brand}*\n"
-        : "*INVOICE TAGIHAN WI-FI - {$brand}*\n")
+    $docTitle  = $isPaid ? ($tpl['inv_title_paid'] ?: 'KWITANSI PEMBAYARAN') : ($tpl['inv_title_unpaid'] ?: 'INVOICE TAGIHAN');
+    $statusLbl = $isPaid ? ($tpl['inv_tag_paid'] ?: 'LUNAS') : ($tpl['inv_tag_unpaid'] ?: 'BELUM BAYAR');
+
+    $waMsg = "*{$docTitle} - {$brand}*\n"
         . "No: {$invNo}\n"
-        . "Pelanggan: {$row['name']}\n"
+        . "Pelanggan: " . ($row['name'] ?? '-') . "\n"
         . "Periode: {$period}\n"
-        . ($row['date'] !== '' ? "Jatuh Tempo: {$row['date']}\n" : '')
-        . "Nominal: Rp " . number_format((int) $row['amount'], 0, ',', '.') . "\n"
-        . "Status: " . ($isPaid ? 'LUNAS' : 'BELUM BAYAR') . "\n\n"
+        . (!empty($row['date']) ? "Jatuh Tempo: {$row['date']}\n" : '')
+        . "Nominal: Rp " . number_format((int) ($row['amount'] ?? 0), 0, ',', '.') . "\n"
+        . "Status: {$statusLbl}\n\n"
         . ($isPaid
             ? 'Terima kasih atas pembayaran Anda. Layanan internet aktif.'
             : 'Mohon selesaikan pembayaran sebelum jatuh tempo agar layanan tetap aktif.')
-        . "\n\nUnduh Invoice PDF:\n{$fullPdfUrl}";
+        . "\n\nUnduh PDF:\n{$fullPdfUrl}";
 
     return [
+        'no'         => $invNo,
         'view_url'   => $viewUrl,
+        'embed_url'  => $viewUrl . '&embed=1',
         'pdf_dl_url' => $pdfDlUrl,
         'pdf_name'   => $pdfName,
-        'wa_digits'  => normalizeWaDigits((string) $row['phone']),
+        'wa_digits'  => normalizeWaDigits((string) ($row['phone'] ?? '')),
         'wa_msg'     => $waMsg,
     ];
 }

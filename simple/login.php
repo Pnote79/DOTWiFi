@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 error_reporting(E_ALL);
 ini_set('display_errors', '0');
+date_default_timezone_set('Asia/Jakarta');
 
 require_once __DIR__ . '/includes/routes.php';
 require_once __DIR__ . '/../db/install_guard.php';
@@ -21,6 +22,10 @@ if (($_SESSION['role'] ?? '') === 'admin') {
 }
 if (($_SESSION['role'] ?? '') === 'seller') {
     header('Location: ' . URL_VOUCHER_GENERATE);
+    exit;
+}
+if (($_SESSION['role'] ?? '') === 'teknisi') {
+    header('Location: ' . URL_TEKNISI);
     exit;
 }
 
@@ -60,7 +65,7 @@ if ($dnsRaw !== '') {
     }
 }
 
-$brandTitle = $ns !== '' ? ($dn . '.' . $ns) : $dn;
+$brandTitle = trim($dn . $ns) ?: 'DOiTWiFi';
 
 $errorMessages = [
     1 => 'Username atau password salah.',
@@ -104,7 +109,7 @@ $cssUrl  = $rootUrl . '/assets/backend/css/panel.css?v=' . $cssVer;
             <h1>
                 <span style="color:#ff5b36;"><?= htmlspecialchars($dn, ENT_QUOTES, 'UTF-8') ?></span><span style="color:#facc15;"><?= htmlspecialchars($ns, ENT_QUOTES, 'UTF-8') ?></span>
             </h1>
-            <p>Panel Admin &amp; Seller</p>
+            <p>Panel Admin, Seller &amp; Teknisi</p>
         </div>
 
         <?php if ($errorText !== null): ?>

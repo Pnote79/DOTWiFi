@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+date_default_timezone_set('Asia/Jakarta');
+
 header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Accept');
@@ -81,12 +83,18 @@ function buildAppConfig(): array
 {
     $qrisActive   = qrisEnabled();
     $paketHotspot = array_values(array_map('paketView', getPaketFromDb('hotspot') ?: []));
+    $mtDnsRaw     = defined('MT_DNS') ? trim((string) MT_DNS) : '';
+    $mtDnsHost    = rtrim(trim((string) (preg_replace('#^https?://#i', '', $mtDnsRaw) ?? $mtDnsRaw)), '/');
+    if ($mtDnsHost === '') {
+        $mtDnsHost = 'hotspot.local';
+    }
 
     return [
         'api_url'       => $_SERVER['PHP_SELF'] ?? 'logic.php',
         'qris'          => $qrisActive,
         'poll_ms'       => (int) (defined('PAY_POLL_MS') ? PAY_POLL_MS : 3000),
-        'hotspot_login' => defined('HOTSPOT_LOGIN_URL') ? HOTSPOT_LOGIN_URL : 'http://10.5.50.1/login',
+        'mt_dns'        => $mtDnsHost,
+        'hotspot_login' => 'http://' . $mtDnsHost . '/login',
         'entry_order'   => isset($_GET['order']) ? trim((string) $_GET['order']) : '',
         'paket'         => ['hotspot' => $paketHotspot],
         'debug'         => defined('APP_DEBUG') && APP_DEBUG,

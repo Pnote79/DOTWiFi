@@ -5,6 +5,8 @@ declare(strict_types=1);
  * store.php — Penyimpanan transaksi/order lokal berbasis SQLite.
  */
 
+date_default_timezone_set('Asia/Jakarta');
+
 require_once __DIR__ . '/telegram.php';
 
 const ORDER_COLUMNS = [
@@ -70,8 +72,8 @@ function getDbConnection(): PDO
             qr_image      TEXT NOT NULL DEFAULT '',
             voucher       TEXT NOT NULL DEFAULT '',
             expires_at    TEXT NOT NULL DEFAULT '',
-            created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            updated_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            created_at    DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours')),
+            updated_at    DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours')),
             paid_at       DATETIME,
             settle_source   TEXT NOT NULL DEFAULT '',
             error           TEXT NOT NULL DEFAULT '',
@@ -82,7 +84,7 @@ function getDbConnection(): PDO
     // Migrasi ringan untuk database lama.
     foreach ([
         "ALTER TABLE orders ADD COLUMN jenis TEXT NOT NULL DEFAULT ''",
-        "ALTER TABLE orders ADD COLUMN updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP",
+        "ALTER TABLE orders ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE orders ADD COLUMN settle_source TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE orders ADD COLUMN error TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE orders ADD COLUMN tg_pending_msgs TEXT NOT NULL DEFAULT ''",
@@ -116,6 +118,11 @@ function orderCreate(array $data): bool
         $columns,
         static fn(string $column): bool => !in_array($column, ['created_at', 'updated_at'], true)
     ));
+    $nowWib = date('Y-m-d H:i:s');
+    $data['created_at'] = $nowWib;
+    $data['updated_at'] = $nowWib;
+    $columns[] = 'created_at';
+    $columns[] = 'updated_at';
 
     $placeholders = array_map(
         static fn(string $column): string => ':' . $column,
@@ -184,7 +191,8 @@ function orderUpdate(string $orderId, array $fields): bool
         return false;
     }
 
-    $set[] = 'updated_at = CURRENT_TIMESTAMP';
+    $set[] = 'updated_at = :_wib_updated_at';
+    $params[':_wib_updated_at'] = date('Y-m-d H:i:s');
 
     $pdo = getDbConnection();
     $stmt = $pdo->prepare(
@@ -229,12 +237,12 @@ function orderClaimForSettlement(string $orderId): ?array
         $stmt = $pdo->prepare("
             UPDATE orders
             SET status = 'processing',
-                updated_at = CURRENT_TIMESTAMP
+                updated_at = :now_wib
             WHERE order_id = :order_id
               AND status = 'pending'
         ");
 
-        $stmt->execute([':order_id' => $orderId]);
+        $stmt->execute([':order_id' => $orderId, ':now_wib' => date('Y-m-d H:i:s')]);
 
         if ($stmt->rowCount() !== 1) {
             $pdo->rollBack();
@@ -335,6 +343,9 @@ function orderSweepExpired(int $staleProcessingSeconds = 900): int
 {
     $pdo = getDbConnection();
 
+    $nowWib    = date('Y-m-d H:i:s');
+    $staleCut  = date('Y-m-d H:i:s', time() - $staleProcessingSeconds);
+
     $expired = $pdo->prepare("
         UPDATE orders
         SET status = 'expired',
@@ -342,27 +353,26 @@ function orderSweepExpired(int $staleProcessingSeconds = 900): int
                 WHEN error = '' THEN 'qr_expired'
                 ELSE error
             END,
-            updated_at = CURRENT_TIMESTAMP
+            updated_at = :now_wib
         WHERE status = 'pending'
           AND expires_at <> ''
           AND datetime(expires_at) < datetime('now')
     ");
 
-    $expired->execute();
+    $expired->execute([':now_wib' => $nowWib]);
     $count = $expired->rowCount();
 
     $stale = $pdo->prepare("
         UPDATE orders
         SET status = 'failed',
             error = 'processing_stale',
-            updated_at = CURRENT_TIMESTAMP
+            updated_at = :now_wib
         WHERE status = 'processing'
-          AND datetime(updated_at)
-              < datetime('now', '-' || CAST(:seconds AS TEXT) || ' seconds')
+          AND updated_at <> ''
+          AND updated_at < :cutoff
     ");
 
-    $stale->bindValue(':seconds', $staleProcessingSeconds, PDO::PARAM_INT);
-    $stale->execute();
+    $stale->execute([':now_wib' => $nowWib, ':cutoff' => $staleCut]);
 
     return $count + $stale->rowCount();
 }

@@ -71,7 +71,7 @@ function sellerEnsureSchema(PDO $pdo): void
                 balance_after  INTEGER NOT NULL DEFAULT 0,
                 limit_bytes    INTEGER NOT NULL DEFAULT 0,
                 validity       TEXT NOT NULL DEFAULT '',
-                created_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+                created_at     DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours'))
             )
         ");
 
@@ -89,8 +89,35 @@ function sellerEnsureSchema(PDO $pdo): void
                 balance_after INTEGER NOT NULL DEFAULT 0,
                 message       TEXT NOT NULL DEFAULT '',
                 is_read       INTEGER NOT NULL DEFAULT 0,
-                created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+                created_at    DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours'))
             )
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS seller_billing_logs (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                receipt_no     TEXT NOT NULL UNIQUE,
+                user_id        INTEGER NOT NULL,
+                seller_name    TEXT NOT NULL,
+                queue_id       TEXT NOT NULL DEFAULT '',
+                customer_name  TEXT NOT NULL,
+                customer_id    TEXT NOT NULL DEFAULT '',
+                target_ip      TEXT NOT NULL DEFAULT '',
+                phone          TEXT NOT NULL DEFAULT '',
+                amount         INTEGER NOT NULL DEFAULT 0,
+                due_date_old   TEXT NOT NULL DEFAULT '',
+                due_date_new   TEXT NOT NULL DEFAULT '',
+                balance_before INTEGER NOT NULL DEFAULT 0,
+                balance_after  INTEGER NOT NULL DEFAULT 0,
+                invoice_url    TEXT NOT NULL DEFAULT '',
+                invoice_pdf    TEXT NOT NULL DEFAULT '',
+                created_at     DATETIME NOT NULL DEFAULT (datetime('now', '+7 hours'))
+            )
+        ");
+
+        $pdo->exec("
+            CREATE INDEX IF NOT EXISTS idx_sbl_user_created
+            ON seller_billing_logs(user_id, created_at DESC)
         ");
     } catch (Throwable $e) {
         error_log('sellerEnsureSchema: ' . $e->getMessage());
@@ -306,12 +333,153 @@ function sellerGetTopupLogs(PDO $pdo, int $userId, int $limit = 20): array
     }
 }
 
+/**
+ * Riwayat pembayaran tagihan bulanan milik seller (potong saldo).
+ */
+function sellerGetRecentBillings(PDO $pdo, int $userId, int $limit = 30): array
+{
+    try {
+        $st = $pdo->prepare(
+            "SELECT id, receipt_no, seller_name, queue_id, customer_name, customer_id,
+                    target_ip, phone, amount, due_date_old, due_date_new,
+                    balance_before, balance_after, invoice_url, invoice_pdf, created_at
+             FROM seller_billing_logs
+             WHERE user_id = :uid
+             ORDER BY id DESC
+             LIMIT :lim"
+        );
+        $st->bindValue(':uid', $userId, PDO::PARAM_INT);
+        $st->bindValue(':lim', $limit, PDO::PARAM_INT);
+        $st->execute();
+        return $st->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        return [];
+    }
+}
+
+function sellerCleanCustomerName(string $rawName): string
+{
+    $name = preg_replace('/@?(?:kwhotspot(?:\.net)?|kwmedia(?:\.id)?)/i', '', $rawName) ?? $rawName;
+    $name = trim($name);
+    return $name !== '' ? $name : trim($rawName);
+}
+
+function sellerIpSuffix(string $ip): string
+{
+    if ($ip === '' || !filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+        return '';
+    }
+    $parts = explode('.', $ip);
+    $last  = (int) end($parts);
+    return str_pad((string) $last, 3, '0', STR_PAD_LEFT);
+}
+
+/**
+ * Pecah HOTSPOT_DNS (mis. "KWH@otspot" atau "DOiT@WiFi") memakai '@' sebagai pemisah 2 warna tersembunyi.
+ *
+ * @return array{dn: string, ns: string, plain: string, raw: string}
+ */
+function sellerBrandParts(): array
+{
+    $raw = (defined('HOTSPOT_DNS') && trim((string) HOTSPOT_DNS) !== '')
+        ? trim((string) HOTSPOT_DNS)
+        : 'KWH@otspot';
+
+    $dn = $raw;
+    $ns = '';
+    if (str_contains($raw, '@')) {
+        [$a, $b] = array_map('trim', explode('@', $raw, 2));
+        $dn = $a !== '' ? $a : 'DOiT';
+        $ns = $b;
+    } elseif (str_contains($raw, ' ')) {
+        [$a, $b] = array_map('trim', explode(' ', $raw, 2));
+        $dn = $a !== '' ? $a : $raw;
+        $ns = $b !== '' ? (' ' . $b) : '';
+    } elseif (str_contains($raw, '.')) {
+        [$a, $b] = array_map('trim', explode('.', $raw, 2));
+        $dn = $a !== '' ? $a : $raw;
+        $ns = $b !== '' ? ('.' . $b) : '';
+    } elseif (strlen($raw) > 3) {
+        $dn = substr($raw, 0, 3);
+        $ns = substr($raw, 3);
+    }
+
+    $plain = trim($dn . $ns);
+    if ($plain === '') {
+        $dn    = 'KWH';
+        $ns    = 'otspot';
+        $plain = 'KWHotspot';
+    }
+
+    return [
+        'dn'    => $dn,
+        'ns'    => $ns,
+        'plain' => $plain,
+        'raw'   => $raw,
+    ];
+}
+
+function sellerBrandName(): string
+{
+    return sellerBrandParts()['plain'];
+}
+
+/**
+ * Muat konfigurasi Tema & Tag Voucher Hotspot dari pengaturan terpusat invoice.php.
+ *
+ * @return array<string, mixed>
+ */
+function sellerVoucherTemplateConfig(): array
+{
+    if (!function_exists('invoiceLoadTemplateSettings') || !function_exists('invoiceThemePresets')) {
+        if (!defined('INVOICE_LIB_ONLY')) {
+            define('INVOICE_LIB_ONLY', true);
+        }
+        $invFile = __DIR__ . '/../admin/income/invoice.php';
+        if (is_file($invFile)) {
+            require_once $invFile;
+        }
+    }
+
+    $tpl     = function_exists('invoiceLoadTemplateSettings') ? invoiceLoadTemplateSettings() : [];
+    $presets = function_exists('invoiceThemePresets') ? invoiceThemePresets() : [];
+    $key     = (string) ($tpl['vc_theme'] ?? 'navy');
+    $theme   = $presets[$key] ?? ($presets['navy'] ?? [
+        'hd_bg'         => 'linear-gradient(135deg, #0f172a 0%, #1e293b 100%)',
+        'hd_text'       => '#ffffff',
+        'hd_sub'        => '#cbd5e1',
+        'brand_accent'  => '#ef4444',
+        'paid_color'    => '#16a34a',
+        'paid_soft'     => '#f0fdf4',
+        'vc_accent'     => '#0f172a',
+        'vc_soft'       => '#f1f5f9',
+        'pdf_hd'        => '0.06 0.11 0.22',
+        'pdf_hd_light'  => false,
+        'pdf_paid'      => '0.09 0.64 0.29',
+        'pdf_vc_accent' => '0.06 0.11 0.22',
+        'pdf_vc_soft'   => '0.95 0.96 0.98',
+    ]);
+
+    return [
+        'theme_key'      => $key,
+        'theme'          => $theme,
+        'subtitle'       => (string) ($tpl['vc_subtitle'] ?? 'Voucher Wi-Fi Hotspot'),
+        'code_label'     => (string) ($tpl['vc_code_label'] ?? 'Kode Voucher'),
+        'footer_tip'     => (string) ($tpl['vc_footer_tip'] ?? 'Login Hotspot: {dns}'),
+        'thermal_footer' => (string) ($tpl['vc_thermal_footer'] ?? 'Terima kasih · Selamat berselancar'),
+    ];
+}
+
 function sellerHotspotDns(): string
 {
-    if (defined('HOTSPOT_DNS') && trim((string) HOTSPOT_DNS) !== '') {
-        return trim((string) HOTSPOT_DNS);
+    if (defined('MT_DNS') && trim((string) MT_DNS) !== '') {
+        $host = preg_replace('#^https?://#i', '', trim((string) MT_DNS)) ?? trim((string) MT_DNS);
+        $host = rtrim(trim($host), '/');
+        if ($host !== '') {
+            return $host;
+        }
     }
-    return 'kwhotspot.net';
+    return 'hotspot.local';
 }
 
 function sellerFmtBytes(int|float $bytes): string

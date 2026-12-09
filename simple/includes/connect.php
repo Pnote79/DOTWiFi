@@ -20,6 +20,7 @@ private const ROUTES = [
     'admin_online'  => '/admin',
     'admin_offline' => '/admin/settings',
     'seller'        => '/seller',
+    'teknisi'       => '/teknisi',
 ];
 
     /**
@@ -84,6 +85,9 @@ private const ROUTES = [
         // =========================
         if ($role === 'admin') {
             $target = self::ROUTES[$online ? 'admin_online' : 'admin_offline'];
+        } elseif ($role === 'teknisi') {
+            // Teknisi tetap bisa masuk meskipun router sedang offline/gangguan
+            $target = self::ROUTES['teknisi'];
         } else {
             if (!$online) {
                 // Seller wajib punya router online
