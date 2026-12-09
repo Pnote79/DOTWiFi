@@ -217,6 +217,85 @@ function instHttpGetJson(string $url, int $timeout = 10): array
 }
 
 /**
+ * Kumpulkan metadata server penginstall (domain, jenis server, OS, PHP, IP, versi app)
+ * untuk dilaporkan ke notifikasi Telegram server pusat saat aktivasi Traktir Coffee.
+ *
+ * @return array<string, string>
+ */
+function instCollectServerInfo(): array
+{
+    $scheme = ((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https') ? 'https' : 'http';
+    $host   = trim((string) ($_SERVER['HTTP_HOST'] ?? $_SERVER['SERVER_NAME'] ?? 'localhost'));
+    $script = (string) ($_SERVER['SCRIPT_NAME'] ?? '/install.php');
+    $reqUrl = $scheme . '://' . $host . $script;
+
+    $sw     = trim((string) ($_SERVER['SERVER_SOFTWARE'] ?? PHP_SAPI));
+    $osFam  = PHP_OS_FAMILY;
+    $uname  = trim((string) php_uname('s') . ' ' . php_uname('m'));
+    $hName  = trim((string) (gethostname() ?: php_uname('n')));
+    $srvIp  = trim((string) ($_SERVER['SERVER_ADDR'] ?? ''));
+    if ($srvIp === '' && $hName !== '') {
+        $resIp = @gethostbyname($hName);
+        if (is_string($resIp) && $resIp !== $hName) {
+            $srvIp = $resIp;
+        }
+    }
+
+    // Deteksi jenis server secara otomatis
+    $swLow = strtolower($sw);
+    $dirLow = strtolower(__DIR__);
+    if (is_file('/.dockerenv') || str_contains($dirLow, '/var/www/html') && is_file('/proc/1/cgroup') && str_contains((string) @file_get_contents('/proc/1/cgroup'), 'docker')) {
+        $srvType = 'Docker Container';
+    } elseif ($osFam === 'Windows') {
+        if (str_contains($dirLow, 'laragon')) {
+            $srvType = 'Windows (Laragon)';
+        } elseif (str_contains($dirLow, 'xampp')) {
+            $srvType = 'Windows (XAMPP)';
+        } else {
+            $srvType = 'Windows Server / PC';
+        }
+    } elseif (preg_match('/arm|aarch64/i', php_uname('m'))) {
+        $srvType = 'MiniPC / STB / Armbian Linux';
+    } elseif (str_contains($dirLow, '/home/') && (str_contains($dirLow, 'public_html') || str_contains($swLow, 'litespeed'))) {
+        $srvType = 'Shared Hosting / cPanel';
+    } elseif (str_contains($swLow, 'nginx') || str_contains($swLow, 'apache') || str_contains($swLow, 'caddy') || str_contains($swLow, 'litespeed')) {
+        $srvType = 'VPS / Linux Server';
+    } else {
+        $srvType = $osFam . ' Server';
+    }
+
+    $clientIp = trim((string) (
+        $_SERVER['HTTP_CF_CONNECTING_IP']
+        ?? explode(',', (string) ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ''))[0]
+        ?? $_SERVER['REMOTE_ADDR']
+        ?? ''
+    ));
+
+    $appVer = 'v2.4.0';
+    $vf = __DIR__ . '/config/version.php';
+    if (is_file($vf)) {
+        $vd = @include $vf;
+        if (is_array($vd) && !empty($vd['version'])) {
+            $appVer = 'v' . ltrim((string) $vd['version'], 'vV');
+        }
+    }
+
+    return [
+        'inst_host'      => substr($host, 0, 120),
+        'inst_url'       => substr($reqUrl, 0, 180),
+        'inst_type'      => substr($srvType, 0, 80),
+        'inst_sw'        => substr($sw, 0, 90),
+        'inst_os'        => substr($uname, 0, 80),
+        'inst_hostname'  => substr($hName, 0, 80),
+        'inst_srv_ip'    => substr($srvIp, 0, 64),
+        'inst_client_ip' => substr($clientIp, 0, 64),
+        'inst_php'       => PHP_VERSION,
+        'inst_app_ver'   => $appVer,
+    ];
+}
+
+/**
  * Ambil QRIS dinamis & nominal unik LIVE langsung dari database server pusat (info.kwhotspot.online).
  * Tidak memakai QRIS statis lokal lama agar selalu sinkron dengan QRIS terbaru di database pusat (GoPay/dll).
  */
@@ -248,7 +327,8 @@ function instInitCoffeeSession(
     $lastErr = '';
     if ($verifyUrl !== '' && preg_match('#^https?://#i', $verifyUrl)) {
         $sep       = str_contains($verifyUrl, '?') ? '&' : '?';
-        $createUrl = $verifyUrl . $sep . 'action=create';
+        $metaQuery = http_build_query(array_merge(['action' => 'create'], instCollectServerInfo()));
+        $createUrl = $verifyUrl . $sep . $metaQuery;
         $remote    = instHttpGetJson($createUrl, 10);
         if (
             $remote['ok']
