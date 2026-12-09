@@ -65,6 +65,14 @@ try {
     $panelMedia = ['favicon' => '', 'logo' => ''];
 }
 $defaultFaviconSvg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f172a'/%3E%3Cpath d='M18 28a20 20 0 0 1 28 0M24 36a12 12 0 0 1 16 0' stroke='%2338bdf8' stroke-width='4.5' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='32' cy='45' r='4' fill='%2322c55e'/%3E%3C/svg%3E";
+$appVersionTag = 'v2.4.0';
+$verCfgFile = dirname(__DIR__, 2) . '/config/version.php';
+if (is_file($verCfgFile)) {
+    $verData = @include $verCfgFile;
+    if (is_array($verData) && !empty($verData['version'])) {
+        $appVersionTag = 'v' . ltrim((string) $verData['version'], 'vV');
+    }
+}
 $faviconUrl = ($panelMedia['favicon'] ?? '') !== ''
     ? (string) $panelMedia['favicon']
     : $defaultFaviconSvg;
@@ -190,7 +198,10 @@ $brandLogoUrl = (string) ($panelMedia['logo'] ?? '');
     <div class="sidebar-footer">
         <ul class="nav flex-column mb-2">
             <li class="nav-item">
-                <a class="nav-link px-0" href="<?= URL_ABOUT ?>">🚀 DOiTWiFi</a>
+                <a class="nav-link px-0 d-flex align-items-center justify-content-between" href="<?= URL_ABOUT ?>">
+                    <span>🚀 DOiTWiFi</span>
+                    <span class="badge badge-secondary" style="font-size:10px;opacity:.85;"><?= htmlspecialchars($appVersionTag, ENT_QUOTES, 'UTF-8') ?></span>
+                </a>
             </li>
         </ul>
         <div class="mb-3 px-1">

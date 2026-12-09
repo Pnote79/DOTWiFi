@@ -30,7 +30,7 @@ require __DIR__ . '/../../../partials/layout.php';
                             </svg>
                         </div>
                         <h1 class="h2 font-weight-bold mb-1" style="color: #1abc9c;">About DOiTWiFi</h1>
-                        <p class="text-muted">Management Platform System — v1.0.0 Stable</p>
+                        <p class="text-muted">Management Platform System — <?= htmlspecialchars($appVersionTag ?? 'v2.4.0', ENT_QUOTES, 'UTF-8') ?> Pro Edition</p>
                     </div>
 
                     <div class="row">

@@ -49,6 +49,47 @@ function updEsc(mixed $v): string
     return htmlspecialchars((string) ($v ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
+function updNormalizeVer(string $raw): string
+{
+    $v = ltrim(trim($raw), 'vV');
+    if (preg_match('/^(\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?)$/', $v, $m)) {
+        return 'v' . $m[1];
+    }
+    return '';
+}
+
+function updExtractVersionFromCode(string $phpSrc, string $fallbackMsg = ''): string
+{
+    if ($phpSrc !== '' && preg_match("/'version'\s*=>\s*'([^']+)'/", $phpSrc, $m)) {
+        $v = updNormalizeVer($m[1]);
+        if ($v !== '') {
+            return $v;
+        }
+    }
+    if ($fallbackMsg !== '' && preg_match('/\bv?(\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?)\b/i', $fallbackMsg, $m)) {
+        return 'v' . $m[1];
+    }
+    return '';
+}
+
+function updReadLocalVersion(string $projectRoot): array
+{
+    $verFile = $projectRoot . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'version.php';
+    $info    = ['version' => '2.4.0', 'tag' => 'v2.4.0', 'codename' => 'Pro Edition', 'released_at' => '', 'changelog' => ''];
+    if (is_file($verFile)) {
+        $loaded = @include $verFile;
+        if (is_array($loaded) && !empty($loaded['version'])) {
+            $tag = updNormalizeVer((string) $loaded['version']);
+            $info['version']     = ltrim($tag ?: '2.4.0', 'v');
+            $info['tag']         = $tag ?: 'v2.4.0';
+            $info['codename']    = (string) ($loaded['codename'] ?? 'Pro Edition');
+            $info['released_at'] = (string) ($loaded['released_at'] ?? '');
+            $info['changelog']   = (string) ($loaded['changelog'] ?? '');
+        }
+    }
+    return $info;
+}
+
 function updJsonOut(array $data, int $status = 200): void
 {
     http_response_code($status);
@@ -92,6 +133,7 @@ function updLoadConfig(): array
         'gh_auto_ts'       => '0',
         'gh_auto_cnt'      => '0',
         'gh_auto_sha'      => '',
+        'gh_auto_ver'      => '',
         'gh_auto_msg'      => '',
         'gh_auto_date'     => '',
         'gh_auto_branch'   => '',
@@ -533,6 +575,7 @@ function updCheckGitHubDirect(array $cfg, string $projectRoot, string $backupBas
     $modulesMap = [];
     $hiddenCnt  = 0;
     $sameCount  = 0;
+    $remoteVerPhp = '';
 
     for ($i = 0; $i < $zip->numFiles; $i++) {
         $entryName = str_replace('\\', '/', (string) $zip->getNameIndex($i));
@@ -554,6 +597,9 @@ function updCheckGitHubDirect(array $cfg, string $projectRoot, string $backupBas
         $raw = $zip->getFromIndex($i);
         if ($raw === false) {
             continue;
+        }
+        if ($rel === 'config/version.php') {
+            $remoteVerPhp = $raw;
         }
         $size    = strlen($raw);
         $gitSha  = sha1('blob ' . $size . "\0" . $raw);
@@ -601,11 +647,15 @@ function updCheckGitHubDirect(array $cfg, string $projectRoot, string $backupBas
         'url'     => $c['url'],
     ], $recentCommits);
 
+    $localVerInfo = updReadLocalVersion($projectRoot);
+    $remoteVer    = updExtractVersionFromCode($remoteVerPhp, $latestMsg);
+
     try {
         updSaveConfig([
             'gh_auto_ts'     => (string) time(),
             'gh_auto_cnt'    => (string) count($changed),
             'gh_auto_sha'    => $latestShort,
+            'gh_auto_ver'    => $remoteVer,
             'gh_auto_msg'    => substr($latestMsg, 0, 140),
             'gh_auto_date'   => $latestDate,
             'gh_auto_branch' => $branch,
@@ -621,6 +671,8 @@ function updCheckGitHubDirect(array $cfg, string $projectRoot, string $backupBas
         'private'        => false,
         'mode'           => 'direct',
         'zip_cache'      => $zipPath,
+        'local_version'  => $localVerInfo['tag'],
+        'remote_version' => $remoteVer,
         'latest_sha'     => $latestSha,
         'latest_short'   => $latestShort,
         'latest_msg'     => $latestMsg,
@@ -748,9 +800,11 @@ function updCheckGitHub(array $cfg, string $projectRoot, string $backupBase = ''
         $modules[] = ['label' => $label, 'count' => $cnt];
     }
 
-    $latestShort = substr($latestSha, 0, 7);
-    $latestMsg   = trim(strtok((string) ($latest['commit']['message'] ?? ''), "\n") ?: '');
-    $latestDate  = updFormatWibIso((string) ($latest['commit']['author']['date'] ?? ''));
+    $latestShort  = substr($latestSha, 0, 7);
+    $latestMsg    = trim(strtok((string) ($latest['commit']['message'] ?? ''), "\n") ?: '');
+    $latestDate   = updFormatWibIso((string) ($latest['commit']['author']['date'] ?? ''));
+    $localVerInfo = updReadLocalVersion($projectRoot);
+    $remoteVer    = updExtractVersionFromCode('', $latestMsg);
 
     // Simpan hasil ke cache auto-check agar notifikasi di seluruh panel Admin langsung sinkron
     try {
@@ -758,6 +812,7 @@ function updCheckGitHub(array $cfg, string $projectRoot, string $backupBase = ''
             'gh_auto_ts'     => (string) time(),
             'gh_auto_cnt'    => (string) count($changed),
             'gh_auto_sha'    => $latestShort,
+            'gh_auto_ver'    => $remoteVer,
             'gh_auto_msg'    => substr($latestMsg, 0, 140),
             'gh_auto_date'   => $latestDate,
             'gh_auto_branch' => $branch,
@@ -772,6 +827,8 @@ function updCheckGitHub(array $cfg, string $projectRoot, string $backupBase = ''
         'branch'         => $branch,
         'private'        => !empty($repoMeta['private']),
         'mode'           => 'api',
+        'local_version'  => $localVerInfo['tag'],
+        'remote_version' => $remoteVer,
         'latest_sha'     => $latestSha,
         'latest_short'   => $latestShort,
         'latest_msg'     => $latestMsg,
@@ -857,29 +914,34 @@ if ($ajaxAct !== '') {
 
             if (!$force && $lastT > 0 && (time() - $lastT) < GH_AUTO_CHECK_TTL) {
                 $cnt = max(0, (int) ($cfg['gh_auto_cnt'] ?? 0));
+                $loc = updReadLocalVersion($projectRoot);
                 updJsonOut([
-                    'ok'            => true,
-                    'cached'        => true,
-                    'has_update'    => $cnt > 0,
-                    'changed_count' => $cnt,
-                    'latest_short'  => (string) ($cfg['gh_auto_sha'] ?? ''),
-                    'latest_msg'    => (string) ($cfg['gh_auto_msg'] ?? ''),
-                    'latest_date'   => (string) ($cfg['gh_auto_date'] ?? ''),
-                    'branch'        => (string) ($cfg['gh_auto_branch'] ?? ''),
+                    'ok'             => true,
+                    'cached'         => true,
+                    'has_update'     => $cnt > 0,
+                    'changed_count'  => $cnt,
+                    'local_version'  => $loc['tag'],
+                    'remote_version' => (string) ($cfg['gh_auto_ver'] ?? ''),
+                    'latest_short'   => (string) ($cfg['gh_auto_sha'] ?? ''),
+                    'latest_msg'     => (string) ($cfg['gh_auto_msg'] ?? ''),
+                    'latest_date'    => (string) ($cfg['gh_auto_date'] ?? ''),
+                    'branch'         => (string) ($cfg['gh_auto_branch'] ?? ''),
                 ]);
             }
 
             try {
                 $res = updCheckGitHub($cfg, $projectRoot, $backupBase);
                 updJsonOut([
-                    'ok'            => true,
-                    'cached'        => false,
-                    'has_update'    => $res['changed_count'] > 0,
-                    'changed_count' => $res['changed_count'],
-                    'latest_short'  => $res['latest_short'],
-                    'latest_msg'    => $res['latest_msg'],
-                    'latest_date'   => $res['latest_date'],
-                    'branch'        => $res['branch'],
+                    'ok'             => true,
+                    'cached'         => false,
+                    'has_update'     => $res['changed_count'] > 0,
+                    'changed_count'  => $res['changed_count'],
+                    'local_version'  => (string) ($res['local_version'] ?? ''),
+                    'remote_version' => (string) ($res['remote_version'] ?? ''),
+                    'latest_short'   => $res['latest_short'],
+                    'latest_msg'     => $res['latest_msg'],
+                    'latest_date'    => $res['latest_date'],
+                    'branch'         => $res['branch'],
                 ]);
             } catch (Throwable $e) {
                 // Jangan ganggu panel jika internet/GitHub sementara offline
@@ -1488,20 +1550,29 @@ async function checkGitHubUpdate() {
             }
         }
 
-        // Render catatan rilis (5 commit terakhir)
-        document.getElementById('upd-commits-box').innerHTML = (d.recent_commits || []).map(c => `
+        // Render catatan rilis (5 commit terakhir, ekstrak tag vX.Y.Z bila ada)
+        document.getElementById('upd-commits-box').innerHTML = (d.recent_commits || []).map(c => {
+            const vm = String(c.message || '').match(/\b(v\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?)\b/i);
+            const verTag = vm ? `<span class="badge badge-primary mr-1">${uEsc(vm[1])}</span>` : '';
+            return `
             <div class="upd-commit-item">
-                <div class="font-weight-bold text-dark">${uEsc(c.message)}</div>
-                <div class="text-muted">Versi <code>${uEsc(c.sha)}</code> · ${uEsc(c.date)}</div>
-            </div>
-        `).join('') || 'Tidak ada catatan rilis.';
+                <div class="font-weight-bold text-dark">${verTag}${uEsc(c.message)}</div>
+                <div class="text-muted">Build <code>${uEsc(c.sha)}</code> · ${uEsc(c.date)}</div>
+            </div>`;
+        }).join('') || 'Tidak ada catatan rilis.';
+
+        const locVer = d.local_version || '';
+        const remVer = d.remote_version || '';
+        const verSummary = locVer
+            ? (remVer && remVer !== locVer ? `${locVer} → ${remVer}` : `${locVer} (${d.latest_short})`)
+            : d.latest_short;
 
         document.getElementById('upd-status-sub').innerHTML =
-            `Branch <b>${uEsc(d.branch)}</b> · Dicek: <b>${uEsc(d.checked_at)}</b>`;
+            `Terpasang: <b>${uEsc(locVer || d.latest_short)}</b> · Branch <b>${uEsc(d.branch)}</b> · Dicek: <b>${uEsc(d.checked_at)}</b>`;
 
         if (!files.length) {
             hero.className   = 'upd-hero is-ok';
-            pill.textContent = `✅ Versi Terbaru · ${d.latest_short}`;
+            pill.textContent = `✅ Versi Terbaru · ${locVer || d.latest_short}`;
             title.textContent = 'Sistem Anda Sudah Versi Terbaru';
             sub.textContent   = `Rilis terakhir (${d.latest_date}): "${d.latest_msg}"`;
             chips.innerHTML   = '';
@@ -1510,7 +1581,7 @@ async function checkGitHubUpdate() {
             techWrap.classList.add('d-none');
         } else {
             hero.className   = 'upd-hero has-upd';
-            pill.textContent = `🔔 Pembaruan Tersedia · Versi ${d.latest_short}`;
+            pill.textContent = `🔔 Pembaruan Tersedia · ${verSummary}`;
             title.textContent = `Tersedia Pembaruan Sistem (${mods.length} Modul)`;
             sub.textContent   = `Catatan rilis (${d.latest_date}): "${d.latest_msg}"`;
             chips.innerHTML   = mods.map(m => `<span class="upd-mod-chip">${uEsc(m.label)} (${m.count})</span>`).join('');

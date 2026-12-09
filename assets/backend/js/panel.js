@@ -55,13 +55,16 @@
                 box.id = 'doit-upd-toast';
                 box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:9990;max-width:340px;width:calc(100% - 32px);background:linear-gradient(135deg,#0f172a,#1e3a8a);color:#fff;border-radius:14px;padding:13px 15px;box-shadow:0 16px 36px rgba(15,23,42,.38);border:1px solid rgba(147,197,253,.35);font-family:system-ui,-apple-system,sans-serif;';
 
+                var locVer  = String(info.local_version || '').replace(/[<>&"]/g, '');
+                var remVer  = String(info.remote_version || '').replace(/[<>&"]/g, '');
                 var safeSha = String(info.latest_short || '').replace(/[<>&"]/g, '');
+                var verLbl  = remVer ? (locVer && locVer !== remVer ? locVer + ' → ' + remVer : remVer) : safeSha;
                 var safeMsg = String(info.latest_msg || 'Pembaruan sistem terbaru siap dipasang.').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
                 box.innerHTML =
                     '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">' +
                         '<div>' +
-                            '<div style="font-size:12.5px;font-weight:800;letter-spacing:.2px;">🔔 Pembaruan Tersedia' + (safeSha ? ' (' + safeSha + ')' : '') + '</div>' +
+                            '<div style="font-size:12.5px;font-weight:800;letter-spacing:.2px;">🔔 Pembaruan Tersedia' + (verLbl ? ' (' + verLbl + ')' : '') + '</div>' +
                             '<div style="font-size:11.5px;color:#dbeafe;margin-top:3px;line-height:1.4;">' + safeMsg + '</div>' +
                         '</div>' +
                         '<button type="button" id="doit-upd-close" style="border:0;background:rgba(255,255,255,.15);color:#fff;width:24px;height:24px;border-radius:7px;cursor:pointer;font-weight:800;line-height:1;">×</button>' +
