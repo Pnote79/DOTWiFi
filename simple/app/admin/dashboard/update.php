@@ -49,7 +49,7 @@ function updEsc(mixed $v): string
     return htmlspecialchars((string) ($v ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
-function updJsonOut(array $data, int $status = 200): never
+function updJsonOut(array $data, int $status = 200): void
 {
     http_response_code($status);
     header('Content-Type: application/json; charset=utf-8');
@@ -177,11 +177,13 @@ function updIsProtectedPath(string $relPath): bool
     $low = strtolower($relPath);
     if (
         str_starts_with($low, 'storage/')
+        || str_starts_with($low, 'uploads/')
         || str_starts_with($low, '.git/')
         || str_starts_with($low, 'backups/')
         || $low === '.env'
         || $low === 'config/local.php'
         || $low === 'storage'
+        || $low === 'uploads'
     ) {
         return true;
     }
@@ -362,14 +364,309 @@ function updFormatWibIso(string $iso): string
     return $ts === false ? $iso : date('d M Y H:i', $ts) . ' WIB';
 }
 
-function updCheckGitHub(array $cfg, string $projectRoot): array
+function updContentMatchesLocal(string $absPath, string $remoteRaw): bool
 {
+    if (!is_file($absPath)) {
+        return false;
+    }
+    $localRaw = @file_get_contents($absPath);
+    if ($localRaw === false) {
+        return false;
+    }
+    if ($localRaw === $remoteRaw) {
+        return true;
+    }
+    // Abaikan perbedaan line-ending CRLF vs LF
+    return str_replace("\r\n", "\n", $localRaw) === str_replace("\r\n", "\n", $remoteRaw);
+}
+
+/**
+ * Ambil daftar commit terbaru lewat feed Atom publik GitHub (BEBAS batas 60 req/jam API!).
+ *
+ * @return array{branch:string, commits:array<int, array<string,string>>}
+ */
+function updFetchAtomCommits(string $owner, string $repo, string $preferredBranch = ''): array
+{
+    $candidates = $preferredBranch !== '' ? [$preferredBranch] : ['main', 'master'];
+    $xmlBody    = '';
+    $branch     = '';
+
+    foreach ($candidates as $br) {
+        $url = 'https://github.com/' . rawurlencode($owner) . '/' . rawurlencode($repo)
+             . '/commits/' . rawurlencode($br) . '.atom';
+        $res = updHttpGet($url, '', false, 20);
+        if ($res['code'] >= 200 && $res['code'] < 300 && str_contains($res['body'], '<entry>')) {
+            $xmlBody = $res['body'];
+            $branch  = $br;
+            break;
+        }
+    }
+
+    if ($xmlBody === '' || $branch === '') {
+        throw new RuntimeException('Gagal membaca commit repository publik GitHub. Jika repository bersifat Private, masukkan GitHub Token (PAT).');
+    }
+
+    $commits = [];
+    if (preg_match_all('#<entry>(.*?)</entry>#s', $xmlBody, $entries)) {
+        foreach (array_slice($entries[1], 0, 5) as $entry) {
+            $sha = '';
+            if (preg_match('#Commit/([0-9a-f]{7,40})#i', $entry, $m)) {
+                $sha = $m[1];
+            }
+            $title = '';
+            if (preg_match('#<title[^>]*>(.*?)</title>#s', $entry, $m)) {
+                $title = trim(html_entity_decode(strip_tags($m[1]), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+                $title = trim(strtok($title, "\n") ?: $title);
+            }
+            $updated = '';
+            if (preg_match('#<updated>(.*?)</updated>#s', $entry, $m)) {
+                $updated = trim($m[1]);
+            }
+            $author = '-';
+            if (preg_match('#<author>.*?<name>(.*?)</name>.*?</author>#s', $entry, $m)) {
+                $author = trim(html_entity_decode(strip_tags($m[1]), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?: '-';
+            }
+            $href = '';
+            if (preg_match('#<link[^>]+href="([^"]+)"#i', $entry, $m)) {
+                $href = html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            }
+            if ($sha !== '') {
+                $commits[] = [
+                    'sha_full' => $sha,
+                    'sha'      => substr($sha, 0, 7),
+                    'message'  => $title !== '' ? $title : 'Update repository',
+                    'author'   => $author,
+                    'date'     => updFormatWibIso($updated),
+                    'url'      => $href,
+                ];
+            }
+        }
+    }
+
+    if (empty($commits)) {
+        throw new RuntimeException("Branch \"{$branch}\" belum memiliki commit yang terbaca.");
+    }
+
+    return ['branch' => $branch, 'commits' => $commits];
+}
+
+/**
+ * Unduh & cache arsip ZIP publik dari codeload.github.com (BEBAS rate limit GitHub API).
+ */
+function updDownloadDirectZip(string $owner, string $repo, string $branch, string $sha, string $backupBase): string
+{
+    if (!is_dir($backupBase)) {
+        @mkdir($backupBase, 0750, true);
+    }
+    $safeKey  = preg_replace('/[^a-zA-Z0-9_-]/', '', substr($sha, 0, 12)) ?: 'latest';
+    $cacheZip = $backupBase . DIRECTORY_SEPARATOR . '_gh_cache_' . $safeKey . '.zip';
+
+    // Gunakan cache ZIP jika commit SHA sama dan file masih baru (< 1 jam)
+    if (is_file($cacheZip) && filesize($cacheZip) > 512 && (time() - (int) @filemtime($cacheZip)) < 3600) {
+        return $cacheZip;
+    }
+
+    // Bersihkan cache ZIP lama
+    foreach (glob($backupBase . DIRECTORY_SEPARATOR . '_gh_cache_*.zip') ?: [] as $old) {
+        if ($old !== $cacheZip) {
+            @unlink($old);
+        }
+    }
+
+    $urls = [
+        'https://codeload.github.com/' . rawurlencode($owner) . '/' . rawurlencode($repo) . '/zip/' . rawurlencode($sha),
+        'https://codeload.github.com/' . rawurlencode($owner) . '/' . rawurlencode($repo) . '/zip/refs/heads/' . rawurlencode($branch),
+    ];
+
+    $lastCode = 0;
+    $lastErr  = '';
+    foreach ($urls as $zipUrl) {
+        $res = updHttpGet($zipUrl, '', false, 90);
+        if ($res['code'] >= 200 && $res['code'] < 300 && strlen($res['body']) > 200 && substr($res['body'], 0, 2) === 'PK') {
+            if (@file_put_contents($cacheZip, $res['body']) !== false) {
+                return $cacheZip;
+            }
+            throw new RuntimeException('Gagal menulis file sementara update di storage/backups.');
+        }
+        $lastCode = (int) $res['code'];
+        $lastErr  = (string) $res['error'];
+    }
+
+    throw new RuntimeException(
+        $lastErr !== ''
+            ? $lastErr
+            : "Gagal mengunduh arsip repository dari GitHub (HTTP {$lastCode})."
+    );
+}
+
+/**
+ * Cek update TANPA GitHub REST API (Atom feed + Codeload ZIP) — 100% bebas batas 60 req/jam!
+ */
+function updCheckGitHubDirect(array $cfg, string $projectRoot, string $backupBase): array
+{
+    if (!class_exists('ZipArchive')) {
+        throw new RuntimeException('Ekstensi PHP ZipArchive tidak tersedia untuk mode bebas limit. Masukkan GitHub Token (PAT) di Pengaturan Repository.');
+    }
+
     $parsed = updParseGitHubRepo($cfg['gh_repo_url']);
     $owner  = $parsed['owner'];
     $repo   = $parsed['repo'];
-    $token  = (string) ($cfg['gh_token'] ?? '');
+    $prefBr = trim((string) ($cfg['gh_branch'] ?? ''));
 
-    $repoMeta = updGhJson("https://api.github.com/repos/{$owner}/{$repo}", $token);
+    $atom          = updFetchAtomCommits($owner, $repo, $prefBr);
+    $branch        = $atom['branch'];
+    $recentCommits = $atom['commits'];
+    $latest        = $recentCommits[0];
+    $latestSha     = (string) $latest['sha_full'];
+    $latestShort   = (string) $latest['sha'];
+    $latestMsg     = (string) $latest['message'];
+    $latestDate    = (string) $latest['date'];
+
+    $zipPath = updDownloadDirectZip($owner, $repo, $branch, $latestSha, $backupBase);
+    $zip     = new ZipArchive();
+    if ($zip->open($zipPath) !== true) {
+        @unlink($zipPath);
+        throw new RuntimeException('Arsip pembaruan GitHub gagal dibuka.');
+    }
+
+    $changed    = [];
+    $modulesMap = [];
+    $hiddenCnt  = 0;
+    $sameCount  = 0;
+
+    for ($i = 0; $i < $zip->numFiles; $i++) {
+        $entryName = str_replace('\\', '/', (string) $zip->getNameIndex($i));
+        if (str_ends_with($entryName, '/')) {
+            continue;
+        }
+        $slashPos = strpos($entryName, '/');
+        if ($slashPos === false) {
+            continue;
+        }
+        $rel = updCleanRelPath(substr($entryName, $slashPos + 1));
+        if ($rel === null) {
+            continue;
+        }
+        if (updIsProtectedPath($rel) || updIsHiddenRepoPath($rel)) {
+            $hiddenCnt++;
+            continue;
+        }
+        $raw = $zip->getFromIndex($i);
+        if ($raw === false) {
+            continue;
+        }
+        $size    = strlen($raw);
+        $gitSha  = sha1('blob ' . $size . "\0" . $raw);
+        $absPath = $projectRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $rel);
+
+        if (!is_file($absPath)) {
+            $cat = updModuleCategory($rel);
+            $modulesMap[$cat] = ($modulesMap[$cat] ?? 0) + 1;
+            $changed[] = [
+                'path'     => $rel,
+                'status'   => 'new',
+                'size'     => $size,
+                'sha'      => $gitSha,
+                'category' => $cat,
+            ];
+        } elseif (!updContentMatchesLocal($absPath, $raw)) {
+            $cat = updModuleCategory($rel);
+            $modulesMap[$cat] = ($modulesMap[$cat] ?? 0) + 1;
+            $changed[] = [
+                'path'     => $rel,
+                'status'   => 'modified',
+                'size'     => $size,
+                'sha'      => $gitSha,
+                'category' => $cat,
+            ];
+        } else {
+            $sameCount++;
+        }
+    }
+    $zip->close();
+
+    usort($changed, static fn(array $a, array $b): int => strcmp($a['path'], $b['path']));
+    arsort($modulesMap);
+
+    $modules = [];
+    foreach ($modulesMap as $label => $cnt) {
+        $modules[] = ['label' => $label, 'count' => $cnt];
+    }
+
+    $cleanRecent = array_map(static fn(array $c): array => [
+        'sha'     => $c['sha'],
+        'message' => $c['message'],
+        'author'  => $c['author'],
+        'date'    => $c['date'],
+        'url'     => $c['url'],
+    ], $recentCommits);
+
+    try {
+        updSaveConfig([
+            'gh_auto_ts'     => (string) time(),
+            'gh_auto_cnt'    => (string) count($changed),
+            'gh_auto_sha'    => $latestShort,
+            'gh_auto_msg'    => substr($latestMsg, 0, 140),
+            'gh_auto_date'   => $latestDate,
+            'gh_auto_branch' => $branch,
+        ]);
+    } catch (Throwable) {
+        // abaikan
+    }
+
+    return [
+        'owner'          => $owner,
+        'repo'           => $repo,
+        'branch'         => $branch,
+        'private'        => false,
+        'mode'           => 'direct',
+        'zip_cache'      => $zipPath,
+        'latest_sha'     => $latestSha,
+        'latest_short'   => $latestShort,
+        'latest_msg'     => $latestMsg,
+        'latest_author'  => (string) $latest['author'],
+        'latest_date'    => $latestDate,
+        'latest_url'     => (string) $latest['url'],
+        'recent_commits' => $cleanRecent,
+        'modules'        => $modules,
+        'changed_files'  => $changed,
+        'changed_count'  => count($changed),
+        'same_count'     => $sameCount,
+        'hidden_count'   => $hiddenCnt,
+        'checked_at'     => date('d M Y H:i:s') . ' WIB',
+    ];
+}
+
+function updCheckGitHub(array $cfg, string $projectRoot, string $backupBase = ''): array
+{
+    $token = trim((string) ($cfg['gh_token'] ?? ''));
+    if ($backupBase === '') {
+        $backupBase = $projectRoot . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'backups';
+    }
+
+    // Jika tanpa GitHub Token (repository publik), prioritaskan mode Direct (Atom + Codeload ZIP)
+    // agar 100% BEBAS batas 60 request/jam GitHub API di IP shared hosting!
+    if ($token === '' && class_exists('ZipArchive')) {
+        try {
+            return updCheckGitHubDirect($cfg, $projectRoot, $backupBase);
+        } catch (Throwable $directErr) {
+            error_log('[update] direct mode fallback to API: ' . $directErr->getMessage());
+        }
+    }
+
+    $parsed = updParseGitHubRepo($cfg['gh_repo_url']);
+    $owner  = $parsed['owner'];
+    $repo   = $parsed['repo'];
+
+    try {
+        $repoMeta = updGhJson("https://api.github.com/repos/{$owner}/{$repo}", $token);
+    } catch (Throwable $apiErr) {
+        // Bila terkena rate limit API, otomatis pindah ke mode Direct (Atom + Codeload)
+        if (class_exists('ZipArchive') && str_contains(strtolower($apiErr->getMessage()), 'batas request')) {
+            return updCheckGitHubDirect($cfg, $projectRoot, $backupBase);
+        }
+        throw $apiErr;
+    }
     $branch   = trim((string) ($cfg['gh_branch'] ?? ''));
     if ($branch === '') {
         $branch = (string) ($repoMeta['default_branch'] ?? 'main');
@@ -461,7 +758,7 @@ function updCheckGitHub(array $cfg, string $projectRoot): array
             'gh_auto_ts'     => (string) time(),
             'gh_auto_cnt'    => (string) count($changed),
             'gh_auto_sha'    => $latestShort,
-            'gh_auto_msg'    => mb_substr($latestMsg, 0, 140),
+            'gh_auto_msg'    => substr($latestMsg, 0, 140),
             'gh_auto_date'   => $latestDate,
             'gh_auto_branch' => $branch,
         ]);
@@ -474,6 +771,7 @@ function updCheckGitHub(array $cfg, string $projectRoot): array
         'repo'           => $repo,
         'branch'         => $branch,
         'private'        => !empty($repoMeta['private']),
+        'mode'           => 'api',
         'latest_sha'     => $latestSha,
         'latest_short'   => $latestShort,
         'latest_msg'     => $latestMsg,
@@ -572,7 +870,7 @@ if ($ajaxAct !== '') {
             }
 
             try {
-                $res = updCheckGitHub($cfg, $projectRoot);
+                $res = updCheckGitHub($cfg, $projectRoot, $backupBase);
                 updJsonOut([
                     'ok'            => true,
                     'cached'        => false,
@@ -618,14 +916,15 @@ if ($ajaxAct !== '') {
 
         if ($ajaxAct === 'check') {
             $cfg = updLoadConfig();
-            $res = updCheckGitHub($cfg, $projectRoot);
+            $res = updCheckGitHub($cfg, $projectRoot, $backupBase);
+            unset($res['zip_cache']);
             updJsonOut(['ok' => true, 'data' => $res, 'backups' => updListBackups($backupBase)]);
         }
 
         if ($ajaxAct === 'apply') {
             @set_time_limit(180);
             $cfg   = updLoadConfig();
-            $check = updCheckGitHub($cfg, $projectRoot);
+            $check = updCheckGitHub($cfg, $projectRoot, $backupBase);
             $owner = $check['owner'];
             $repo  = $check['repo'];
             $sha   = $check['latest_sha'];
@@ -669,8 +968,36 @@ if ($ajaxAct !== '') {
             $fileContents = [];
             $usedZip      = false;
 
-            if (class_exists('ZipArchive') && count($targets) > 2) {
-                $zipRes = updHttpGet("https://api.github.com/repos/{$owner}/{$repo}/zipball/" . rawurlencode($sha), $token, false, 90);
+            // Prioritas 1: Baca langsung dari cache ZIP codeload (0 request tambahan ke GitHub!)
+            $cachedZip = (string) ($check['zip_cache'] ?? '');
+            if (class_exists('ZipArchive') && $cachedZip !== '' && is_file($cachedZip)) {
+                $zip = new ZipArchive();
+                if ($zip->open($cachedZip) === true) {
+                    for ($i = 0; $i < $zip->numFiles; $i++) {
+                        $entryName = str_replace('\\', '/', (string) $zip->getNameIndex($i));
+                        $slashPos  = strpos($entryName, '/');
+                        if ($slashPos === false) {
+                            continue;
+                        }
+                        $rel = updCleanRelPath(substr($entryName, $slashPos + 1));
+                        if ($rel !== null && isset($targets[$rel])) {
+                            $raw = $zip->getFromIndex($i);
+                            if ($raw !== false) {
+                                $fileContents[$rel] = $raw;
+                            }
+                        }
+                    }
+                    $zip->close();
+                    $usedZip = (count($fileContents) === count($targets));
+                }
+            }
+
+            // Prioritas 2: Unduh ZIP (codeload bila tanpa token, zipball API bila dengan token)
+            if (!$usedZip && class_exists('ZipArchive') && count($targets) > 2) {
+                $zipUrl = $token !== ''
+                    ? "https://api.github.com/repos/{$owner}/{$repo}/zipball/" . rawurlencode($sha)
+                    : 'https://codeload.github.com/' . rawurlencode($owner) . '/' . rawurlencode($repo) . '/zip/' . rawurlencode($sha);
+                $zipRes = updHttpGet($zipUrl, $token, false, 90);
                 if ($zipRes['code'] >= 200 && $zipRes['code'] < 300 && strlen($zipRes['body']) > 100) {
                     $tmpZip = $backupBase . DIRECTORY_SEPARATOR . '_tmp_' . bin2hex(random_bytes(4)) . '.zip';
                     file_put_contents($tmpZip, $zipRes['body']);
@@ -775,7 +1102,7 @@ if ($ajaxAct !== '') {
             $remainCnt = max(0, count($check['changed_files']) - count($updated));
             updSaveConfig([
                 'gh_last_sha'      => $sha,
-                'gh_last_msg'      => mb_substr($check['latest_msg'], 0, 180),
+                'gh_last_msg'      => substr($check['latest_msg'], 0, 180),
                 'gh_last_updated'  => date('Y-m-d H:i:s') . ' WIB',
                 'gh_last_file_cnt' => (string) count($updated),
                 'gh_auto_ts'       => (string) time(),
