@@ -18,3 +18,5 @@ db/*.db
 *.old
 .DS_Store
 Thumbs.db
+coffee_check.php
+**/coffee_check.php

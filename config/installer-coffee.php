@@ -2,12 +2,14 @@
 declare(strict_types=1);
 
 /**
- * Konfigurasi QRIS Traktir Coffee untuk Wizard Instalasi DOiTWiFi.
- * Pembayaran diverifikasi otomatis lewat endpoint PayHook di server developer.
+ * Konfigurasi Aktivasi QRIS Wizard Instalasi DOiTWiFi.
+ * QRIS dinamis (GoPay/DANA/Merchant aktif) diambil LIVE langsung dari database
+ * server pusat (https://info.kwhotspot.online/shop/coffee_check.php) — tidak lagi
+ * disimpan statis di file ini agar selalu mengikuti QRIS terbaru di database pusat.
  */
 return [
-    'merchant_name' => 'Toko KWHotspot',
-    'qris_static'   => '00020101021126570011ID.DANA.WWW011893600915397100834302099710083430303UMI51440014ID.CO.QRIS.WWW0215ID10254239906500303UMI5204481453033605802ID5915Toko KWHotspot 6015Kab. Gunung Kid6105558636304F111',
+    'merchant_name' => 'KWHotspot',
+    'qris_static'   => '',
     'verify_url'    => 'https://info.kwhotspot.online/shop/coffee_check.php',
     'min_amount'    => 20000,
     'max_amount'    => 50000,

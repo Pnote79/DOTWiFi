@@ -7,6 +7,7 @@ cd /d "%~dp0"
 set "GIT_USER=Pnote79"
 set "GIT_EMAIL=pnotesastradmaja@gmail.com"
 set "REMOTE_URL=https://github.com/Pnote79/DOTWiFi.git"
+set "IGNORE_FILE=coffee_check.php"
 
 echo ==================================================
 echo   UPLOAD KE GITHUB (AMAN - TANPA HAPUS FILE REMOTE)
@@ -39,6 +40,16 @@ if errorlevel 1 (
     git remote set-url origin "%REMOTE_URL%"
 )
 
+echo [INFO] Memastikan %IGNORE_FILE% ada di .gitignore...
+if not exist ".gitignore" (
+    type nul > ".gitignore"
+)
+findstr /x /c:"%IGNORE_FILE%" ".gitignore" >nul 2>&1
+if errorlevel 1 (
+    echo %IGNORE_FILE%>> ".gitignore"
+    echo **/coffee_check.php>> ".gitignore"
+)
+
 echo [INFO] Mengambil data terbaru dari origin/main...
 git fetch origin main >nul 2>&1
 if not errorlevel 1 (
@@ -52,6 +63,16 @@ if not errorlevel 1 (
     )
 ) else (
     echo [INFO] Branch main di remote belum ada atau masih kosong. Melanjutkan...
+)
+
+REM Lepas pelacakan coffee_check.php jika sudah terlanjur ter-upload ke Git (file lokal tetap ada)
+git ls-files --error-unmatch "%IGNORE_FILE%" >nul 2>&1
+if not errorlevel 1 (
+    echo [INFO] Melepas %IGNORE_FILE% dari pelacakan GitHub tanpa menghapus file lokal...
+    git rm --cached --ignore-unmatch "%IGNORE_FILE%" >nul 2>&1
+)
+for /f "delims=" %%F in ('git ls-files "*/%IGNORE_FILE%" 2^>nul') do (
+    git rm --cached --ignore-unmatch "%%F" >nul 2>&1
 )
 
 echo [INFO] Menambahkan file baru dan file yang diubah...

@@ -205,6 +205,32 @@ if ($order === null) {
 }
 
 if ($order === null) {
+    // Cek apakah mutasi ini cocok dengan aktivasi QRIS Traktir Coffee di install.php
+    try {
+        if (!defined('COFFEE_LIB_ONLY')) {
+            define('COFFEE_LIB_ONLY', true);
+        }
+        $coffeeLib = __DIR__ . '/coffee_check.php';
+        if (is_file($coffeeLib)) {
+            require_once $coffeeLib;
+            if (function_exists('coffeeRecordIncomingPayment')) {
+                $cof = coffeeRecordIncomingPayment($amountReceived, $description, $rawInput);
+                if (!empty($cof['matched'])) {
+                    http_response_code(200);
+                    echo json_encode([
+                        'status'  => true,
+                        'message' => 'Pembayaran aktivasi Traktir Coffee diterima & terverifikasi.',
+                        'token'   => $cof['token'],
+                        'amount'  => $cof['amount'],
+                    ]);
+                    exit;
+                }
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('PayHook coffee check exception: ' . $e->getMessage());
+    }
+
     error_log(
         'PayHook unmatched: ' . $amountReceived .
         ' payload=' . $rawInput

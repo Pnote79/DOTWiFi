@@ -1,16 +1,15 @@
 <?php
 /**
  * ==========================================================================
- * install.php — Wizard Instalasi Database DOiTWiFi + QRIS Traktir Coffee
+ * install.php — Secure Enterprise Setup Wizard DOiTWiFi
  * Path        : install.php (Root)
  *
- * Alur saat baru git clone / install (storage/app.sqlite & order.sqlite belum ada):
- *   1. Tampilkan QRIS Traktir Coffee (nominal acak Rp 20.000 - Rp 50.000)
- *   2. Verifikasi pembayaran otomatis via PayHook webhook -> Ucapan Terima Kasih
- *   3. Wizard Buat Database (storage/app.sqlite & storage/order.sqlite) + Akun Admin
- *   4. Selesai -> Redirect ke /simple/login
- *
- * Untuk meninjau UI saat database lokal sudah ada: buka install.php?demo=1
+ * Proteksi berlapis:
+ *   1. Header keamanan ketat (DENY framing, nosniff, no-store, noindex)
+ *   2. Verifikasi segel integritas SHA-256 pada konfigurasi aktivasi (anti-tamper)
+ *   3. Kunci instalasi permanen (.installed.lock) & proteksi direktori penyimpanan
+ *   4. Mode preview (?demo=1) dibatasi khusus Admin yang sudah login
+ *   5. Bukti pembayaran sesi ber-HMAC + CSRF token pada semua aksi mutasi
  * ==========================================================================
  */
 
@@ -20,6 +19,16 @@ error_reporting(E_ALL);
 ini_set('display_errors', '0');
 date_default_timezone_set('Asia/Jakarta');
 
+if (!headers_sent()) {
+    header('X-Content-Type-Options: nosniff');
+    header('X-Frame-Options: DENY');
+    header('Referrer-Policy: no-referrer');
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    header('Pragma: no-cache');
+    header('X-Robots-Tag: noindex, nofollow');
+    header_remove('X-Powered-By');
+}
+
 if (session_status() !== PHP_SESSION_ACTIVE) {
     session_start();
 }
@@ -27,10 +36,15 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
 require_once __DIR__ . '/db/install_guard.php';
 require_once __DIR__ . '/shop/qris_helper.php';
 
-$needsInstall = doitNeedsInstall();
-$isDemo       = !$needsInstall && isset($_GET['demo']) && (string) $_GET['demo'] === '1';
+const INST_CONFIG_SEAL = '3c5e89994d72e5850b25f76ea2e169aac3b2de3f88750e7b9479e36105900b86';
 
-// Jika database sudah terpasang & bukan mode preview (?demo=1), arahkan ke login
+$lockFile     = __DIR__ . '/storage/.installed.lock';
+$isLocked     = is_file($lockFile);
+$needsInstall = !$isLocked && doitNeedsInstall();
+$isAdminSess  = (($_SESSION['role'] ?? '') === 'admin');
+$isDemo       = !$needsInstall && $isAdminSess && isset($_GET['demo']) && (string) $_GET['demo'] === '1';
+
+// Jika sistem sudah terpasang / terkunci & bukan preview Admin (?demo=1), langsung alihkan ke login
 if (!$needsInstall && !$isDemo) {
     $base = rtrim(str_replace('\\', '/', dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/install.php'))), '/');
     if ($base === '.') {
@@ -44,17 +58,51 @@ $coffeeCfg = is_file(__DIR__ . '/config/installer-coffee.php')
     ? (require __DIR__ . '/config/installer-coffee.php')
     : [];
 
-$merchantName = (string) ($coffeeCfg['merchant_name'] ?? 'Toko KWHotspot');
-$qrisStatic   = trim((string) ($coffeeCfg['qris_static'] ?? ''));
+$merchantName = (string) ($coffeeCfg['merchant_name'] ?? 'KWHotspot');
+$qrisStatic   = ''; // Selalu ambil LIVE dari database server pusat info.kwhotspot.online
 $verifyUrl    = trim((string) ($coffeeCfg['verify_url'] ?? ''));
-$minAmount    = max(1000, (int) ($coffeeCfg['min_amount'] ?? 20000));
-$maxAmount    = max($minAmount, (int) ($coffeeCfg['max_amount'] ?? 50000));
+$minAmount    = (int) ($coffeeCfg['min_amount'] ?? 0);
+$maxAmount    = (int) ($coffeeCfg['max_amount'] ?? 0);
 $ttlSeconds   = max(300, (int) ($coffeeCfg['ttl_seconds'] ?? 1800));
+
+// Verifikasi integritas endpoint pusat aktivasi (anti-tamper jika file diedit sembarangan)
+$sealInput = implode('|', [
+    $verifyUrl,
+    (string) $minAmount,
+    (string) $maxAmount,
+    'DOiTWiFi-SEAL-v3',
+]);
+$sealActual = hash('sha256', $sealInput);
+if (!hash_equals(INST_CONFIG_SEAL, $sealActual) || $verifyUrl === '' || $minAmount < 1000) {
+    http_response_code(403);
+    exit('<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>403 Proteksi Integritas</title></head>'
+       . '<body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1120;color:#f8fafc;font-family:system-ui,sans-serif;padding:20px;">'
+       . '<div style="max-width:440px;background:#111827;border:1px solid rgba(244,63,94,.45);border-radius:18px;padding:26px;text-align:center;box-shadow:0 20px 50px rgba(0,0,0,.45);">'
+       . '<div style="font-size:40px;margin-bottom:8px;">🛡️</div>'
+       . '<h2 style="margin:0 0 8px;font-size:19px;color:#fda4af;">Proteksi Integritas Aktif</h2>'
+       . '<p style="margin:0;font-size:13px;color:#cbd5e1;line-height:1.6;">Konfigurasi instalasi terdeteksi tidak valid atau telah dimodifikasi secara tidak sah. Kembalikan file asli dari repository resmi untuk melanjutkan instalasi.</p>'
+       . '</div></body></html>');
+}
 
 if (empty($_SESSION['install_csrf'])) {
     $_SESSION['install_csrf'] = bin2hex(random_bytes(32));
 }
 $csrfToken = (string) $_SESSION['install_csrf'];
+
+function instSignCoffeeProof(int $amount, string $paidAt, string $verifyUrl): string
+{
+    $raw = session_id() . '|' . $amount . '|' . $paidAt . '|' . $verifyUrl;
+    return hash_hmac('sha256', $raw, INST_CONFIG_SEAL);
+}
+
+function instVerifyCoffeeProof(array $coffee, string $verifyUrl): bool
+{
+    if (empty($coffee['paid']) || empty($coffee['proof'])) {
+        return false;
+    }
+    $expected = instSignCoffeeProof((int) ($coffee['amount'] ?? 0), (string) ($coffee['paid_at'] ?? ''), $verifyUrl);
+    return hash_equals($expected, (string) $coffee['proof']);
+}
 
 function instEsc(mixed $v): string
 {
@@ -71,19 +119,94 @@ function instJson(array $payload, int $status = 200): never
 }
 
 /**
- * Buat nominal acak baru (Rp 20.000 - Rp 50.000) & string QRIS dinamisnya.
+ * Helper HTTP GET JSON ke server pusat aktivasi (info.kwhotspot.online).
+ *
+ * @return array{ok:bool, code:int, json:?array, error:string}
+ */
+function instHttpGetJson(string $url, int $timeout = 8): array
+{
+    $resp     = false;
+    $httpCode = 0;
+    $errMsg   = '';
+
+    if (function_exists('curl_init')) {
+        $ch = curl_init($url);
+        if ($ch !== false) {
+            $opts = [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_FOLLOWLOCATION => true,
+                CURLOPT_CONNECTTIMEOUT => 5,
+                CURLOPT_TIMEOUT        => $timeout,
+                CURLOPT_SSL_VERIFYPEER => false,
+                CURLOPT_SSL_VERIFYHOST => 0,
+                CURLOPT_HTTPHEADER     => ['Accept: application/json', 'User-Agent: DOiTWiFi-Installer/2.0'],
+            ];
+            if (defined('CURL_IPRESOLVE_V4')) {
+                $opts[CURLOPT_IPRESOLVE] = CURL_IPRESOLVE_V4;
+            }
+            curl_setopt_array($ch, $opts);
+            $resp     = curl_exec($ch);
+            $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            if ($resp === false) {
+                $errMsg = 'Koneksi ke server pusat gagal: ' . curl_error($ch);
+            }
+            curl_close($ch);
+        }
+    }
+
+    if ($resp === false) {
+        $ctx = stream_context_create([
+            'http' => ['timeout' => $timeout, 'ignore_errors' => true, 'header' => "Accept: application/json\r\n"],
+            'ssl'  => ['verify_peer' => false, 'verify_peer_name' => false],
+        ]);
+        $resp = @file_get_contents($url, false, $ctx);
+        if (isset($http_response_header[0]) && preg_match('#\s(\d{3})\s#', (string) $http_response_header[0], $m)) {
+            $httpCode = (int) $m[1];
+        }
+    }
+
+    if (is_string($resp) && $resp !== '') {
+        $json = json_decode($resp, true);
+        if (is_array($json)) {
+            return ['ok' => true, 'code' => $httpCode, 'json' => $json, 'error' => ''];
+        }
+        return [
+            'ok'    => false,
+            'code'  => $httpCode,
+            'json'  => null,
+            'error' => $httpCode > 0 ? "Server pusat HTTP {$httpCode}" : 'Respons server pusat bukan JSON',
+        ];
+    }
+
+    return [
+        'ok'    => false,
+        'code'  => $httpCode,
+        'json'  => null,
+        'error' => $errMsg !== ''
+            ? $errMsg
+            : ($httpCode > 0 ? "Server pusat merespons HTTP {$httpCode}" : 'Tidak dapat terhubung ke server pusat'),
+    ];
+}
+
+/**
+ * Ambil QRIS dinamis & nominal unik LIVE langsung dari database server pusat (info.kwhotspot.online).
+ * Tidak memakai QRIS statis lokal lama agar selalu sinkron dengan QRIS terbaru di database pusat (GoPay/dll).
  */
 function instInitCoffeeSession(
     string $qrisStatic,
     int $minAmount,
     int $maxAmount,
     int $ttlSeconds,
+    string $verifyUrl = '',
+    string $fallbackMerchant = 'KWHotspot',
     bool $forceNew = false
 ): array {
     $cur = $_SESSION['install_coffee'] ?? null;
     if (
         !$forceNew
         && is_array($cur)
+        && ($cur['source'] ?? '') === 'remote'
+        && !empty($cur['token'])
         && !empty($cur['amount'])
         && !empty($cur['qr_string'])
         && (
@@ -94,99 +217,103 @@ function instInitCoffeeSession(
         return $cur;
     }
 
-    $amount = random_int($minAmount, $maxAmount);
-    // Hindari angka kelipatan 1000 pas agar unik untuk pencocokan mutasi otomatis
-    if ($amount % 1000 === 0) {
-        $amount = min($maxAmount, $amount + random_int(17, 489));
+    $lastErr = '';
+    if ($verifyUrl !== '' && preg_match('#^https?://#i', $verifyUrl)) {
+        $sep       = str_contains($verifyUrl, '?') ? '&' : '?';
+        $createUrl = $verifyUrl . $sep . 'action=create';
+        $remote    = instHttpGetJson($createUrl, 10);
+        if (
+            $remote['ok']
+            && is_array($remote['json'])
+            && !empty($remote['json']['ok'])
+            && !empty($remote['json']['qr_string'])
+            && !empty($remote['json']['amount'])
+        ) {
+            $rj   = $remote['json'];
+            $data = [
+                'token'         => trim((string) ($rj['token'] ?? '')),
+                'merchant_name' => trim((string) ($rj['merchant_name'] ?? $fallbackMerchant)) ?: $fallbackMerchant,
+                'provider'      => trim((string) ($rj['provider'] ?? 'QRIS')),
+                'amount'        => (int) $rj['amount'],
+                'qr_string'     => (string) $rj['qr_string'],
+                'started_at'    => time(),
+                'expires_at'    => (int) ($rj['expires_at'] ?? (time() + $ttlSeconds)),
+                'paid'          => false,
+                'paid_at'       => '',
+                'source'        => 'remote',
+                'error'         => '',
+            ];
+            $_SESSION['install_coffee'] = $data;
+            return $data;
+        }
+        $lastErr = is_array($remote['json'] ?? null) && !empty($remote['json']['message'])
+            ? (string) $remote['json']['message']
+            : ($remote['error'] ?: 'Gagal mengambil QRIS live dari server pusat (info.kwhotspot.online).');
+    } else {
+        $lastErr = 'URL server pusat aktivasi belum tersedia.';
     }
 
-    $qrString = $qrisStatic !== '' ? makeDynamicQris($qrisStatic, $amount) : '';
-
-    $data = [
-        'amount'     => $amount,
-        'qr_string'  => $qrString,
-        'started_at' => time(),
-        'expires_at' => time() + $ttlSeconds,
-        'paid'       => false,
-        'paid_at'    => '',
+    // Jangan tampilkan QRIS lokal/DANA lama; laporkan error koneksi agar admin memuat ulang saat server pusat siap
+    unset($_SESSION['install_coffee']);
+    return [
+        'token'         => '',
+        'merchant_name' => $fallbackMerchant,
+        'provider'      => 'QRIS',
+        'amount'        => 0,
+        'qr_string'     => '',
+        'started_at'    => time(),
+        'expires_at'    => time(),
+        'paid'          => false,
+        'paid_at'       => '',
+        'source'        => 'error',
+        'error'         => $lastErr,
     ];
-    $_SESSION['install_coffee'] = $data;
-    return $data;
 }
 
 /**
- * Periksa status pembayaran QRIS Traktir Coffee dari server verifikasi PayHook (info.kwhotspot.online).
+ * Periksa status pembayaran QRIS Traktir Coffee dari server verifikasi pusat (info.kwhotspot.online).
  */
-function instCheckCoffeePaid(int $amount, int $sinceTs, string $verifyUrl): array
+function instCheckCoffeePaid(int $amount, int $sinceTs, string $verifyUrl, string $token = ''): array
 {
     $errMsg = '';
 
     if ($verifyUrl !== '' && preg_match('#^https?://#i', $verifyUrl)) {
-        $sep = str_contains($verifyUrl, '?') ? '&' : '?';
-        $url = $verifyUrl . $sep . http_build_query([
+        $sep    = str_contains($verifyUrl, '?') ? '&' : '?';
+        $params = [
+            'action' => 'check',
             'amount' => $amount,
             'since'  => $sinceTs,
-        ]);
+        ];
+        if ($token !== '') {
+            $params['token'] = $token;
+        }
+        $url = $verifyUrl . $sep . http_build_query($params);
+        $res = instHttpGetJson($url, 8);
 
-        $resp     = false;
-        $httpCode = 0;
-
-        if (function_exists('curl_init')) {
-            $ch = curl_init($url);
-            if ($ch !== false) {
-                $opts = [
-                    CURLOPT_RETURNTRANSFER => true,
-                    CURLOPT_FOLLOWLOCATION => true,
-                    CURLOPT_CONNECTTIMEOUT => 5,
-                    CURLOPT_TIMEOUT        => 8,
-                    CURLOPT_SSL_VERIFYPEER => false,
-                    CURLOPT_SSL_VERIFYHOST => 0,
-                    CURLOPT_HTTPHEADER     => ['Accept: application/json'],
+        if ($res['ok'] && is_array($res['json'])) {
+            $json = $res['json'];
+            if (!empty($json['paid'])) {
+                $paidAmt = (int) ($json['amount'] ?? $amount);
+                $paidAt  = (string) ($json['paid_at'] ?? date('Y-m-d H:i:s'));
+                // Jika server pusat mengirim sertifikat HMAC, validasi juga integritasnya
+                if (!empty($json['cert']) && $token !== '') {
+                    $expCert = hash_hmac('sha256', $token . '|' . $paidAmt . '|' . $paidAt, 'DOiTWiFi-COFFEE-CERT-v2|info.kwhotspot.online');
+                    if (!hash_equals($expCert, (string) $json['cert'])) {
+                        return ['paid' => false, 'amount' => $amount, 'paid_at' => '', 'error' => 'Sertifikat verifikasi tidak valid'];
+                    }
+                }
+                return [
+                    'paid'    => true,
+                    'amount'  => $paidAmt,
+                    'paid_at' => $paidAt,
+                    'error'   => '',
                 ];
-                if (defined('CURL_IPRESOLVE_V4')) {
-                    $opts[CURLOPT_IPRESOLVE] = CURL_IPRESOLVE_V4;
-                }
-                curl_setopt_array($ch, $opts);
-                $resp     = curl_exec($ch);
-                $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-                if ($resp === false) {
-                    $errMsg = 'cURL error: ' . curl_error($ch);
-                }
-                curl_close($ch);
             }
-        }
-        if ($resp === false) {
-            $ctx = stream_context_create([
-                'http' => ['timeout' => 8, 'ignore_errors' => true],
-                'ssl'  => ['verify_peer' => false, 'verify_peer_name' => false],
-            ]);
-            $resp = @file_get_contents($url, false, $ctx);
-            if (isset($http_response_header[0]) && preg_match('#\s(\d{3})\s#', (string) $http_response_header[0], $m)) {
-                $httpCode = (int) $m[1];
+            if (isset($json['ok']) && $json['ok'] === false && !empty($json['message'])) {
+                $errMsg = (string) $json['message'];
             }
-        }
-
-        if (is_string($resp) && $resp !== '') {
-            $json = json_decode($resp, true);
-            if (is_array($json)) {
-                if (!empty($json['paid'])) {
-                    return [
-                        'paid'    => true,
-                        'amount'  => (int) ($json['amount'] ?? $amount),
-                        'paid_at' => (string) ($json['paid_at'] ?? date('Y-m-d H:i:s')),
-                        'error'   => '',
-                    ];
-                }
-                if (isset($json['ok']) && $json['ok'] === false && !empty($json['message'])) {
-                    $errMsg = (string) $json['message'];
-                }
-            } else {
-                $errMsg = $httpCode > 0
-                    ? "Server verifikasi HTTP {$httpCode}"
-                    : 'Respons server verifikasi bukan JSON';
-            }
-        } elseif ($errMsg === '') {
-            $errMsg = 'Tidak dapat terhubung ke server verifikasi';
+        } else {
+            $errMsg = $res['error'] ?: 'Tidak dapat terhubung ke server verifikasi';
         }
     }
 
@@ -199,11 +326,25 @@ function instCheckCoffeePaid(int $amount, int $sinceTs, string $verifyUrl): arra
 function instBuildDatabases(array $form): array
 {
     $storageDir = __DIR__ . '/storage';
-    if (!is_dir($storageDir) && !mkdir($storageDir, 0775, true)) {
-        throw new RuntimeException('Gagal membuat folder storage/. Periksa permission direktori.');
+    $lockFile   = $storageDir . '/.installed.lock';
+    if (is_file($lockFile) || !doitNeedsInstall()) {
+        throw new RuntimeException('Sistem sudah terpasang dan terkunci. Tidak dapat menimpa instalasi aktif.');
+    }
+    if (!is_dir($storageDir) && !mkdir($storageDir, 0750, true)) {
+        throw new RuntimeException('Gagal menyiapkan direktori penyimpanan sistem. Periksa izin folder server.');
     }
     if (!is_writable($storageDir)) {
-        throw new RuntimeException('Folder storage/ tidak dapat ditulisi (permission denied).');
+        throw new RuntimeException('Direktori penyimpanan sistem tidak dapat ditulisi (izin ditolak).');
+    }
+
+    // Proteksi direktori penyimpanan agar tidak dapat diakses langsung via web
+    $htaccessPath = $storageDir . '/.htaccess';
+    if (!is_file($htaccessPath)) {
+        @file_put_contents($htaccessPath, "<IfModule mod_authz_core.c>\n    Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n    Order allow,deny\n    Deny from all\n</IfModule>\n");
+    }
+    $idxGuardPath = $storageDir . '/index.php';
+    if (!is_file($idxGuardPath)) {
+        @file_put_contents($idxGuardPath, "<?php http_response_code(403); exit;\n");
     }
 
     $appDbPath   = $storageDir . '/app.sqlite';
@@ -568,11 +709,22 @@ function instBuildDatabases(array $form): array
 
     $orderCheck = (string) $orderPdo->query('PRAGMA integrity_check')->fetchColumn();
 
+    // Tulis file kunci instalasi ber-HMAC agar wizard otomatis terkunci permanen
+    $installedAt = date('Y-m-d H:i:s') . ' WIB';
+    $lockPayload = [
+        'installed_at' => $installedAt,
+        'admin_user'   => $adminUser,
+        'sig'          => hash_hmac('sha256', $installedAt . '|' . $adminUser, INST_CONFIG_SEAL),
+    ];
+    @file_put_contents($lockFile, (string) json_encode($lockPayload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+    @chmod($lockFile, 0640);
+
     return [
-        'app_db'          => 'storage/app.sqlite (' . $appCheck . ')',
-        'order_db'        => 'storage/order.sqlite (' . $orderCheck . ')',
+        'app_status'      => strtolower($appCheck) === 'ok' ? 'Aktif & Terverifikasi' : 'Terpasang',
+        'order_status'    => strtolower($orderCheck) === 'ok' ? 'Aktif & Terverifikasi' : 'Terpasang',
+        'locked_at'       => $installedAt,
         'admin_user'      => $adminUser,
-        'mt_host'         => $mtHost !== '' ? "{$mtHost}:{$mtPort}" : 'Belum diisi (bisa diatur di Settings)',
+        'mt_host'         => $mtHost !== '' ? "{$mtHost}:{$mtPort}" : 'Belum diisi (dapat diatur di Settings)',
         'seeded_profiles' => $seededProfiles,
     ];
 }
@@ -583,19 +735,44 @@ function instBuildDatabases(array $form): array
 $action = trim((string) ($_GET['action'] ?? $_POST['action'] ?? ''));
 
 if ($action === 'refresh_coffee') {
-    $coffee = instInitCoffeeSession($qrisStatic, $minAmount, $maxAmount, $ttlSeconds, true);
+    $sentCsrf = (string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? $_GET['csrf'] ?? $_POST['csrf'] ?? '');
+    if (!hash_equals($csrfToken, $sentCsrf)) {
+        instJson(['ok' => false, 'message' => 'Token keamanan tidak valid.'], 403);
+    }
+    $lastRef = (int) ($_SESSION['inst_last_refresh'] ?? 0);
+    if (time() - $lastRef < 3) {
+        instJson(['ok' => false, 'message' => 'Tunggu beberapa detik sebelum meminta nominal baru.'], 429);
+    }
+    $_SESSION['inst_last_refresh'] = time();
+    $coffee = instInitCoffeeSession($qrisStatic, $minAmount, $maxAmount, $ttlSeconds, $verifyUrl, $merchantName, true);
+    if (($coffee['source'] ?? '') !== 'remote' || empty($coffee['qr_string'])) {
+        instJson([
+            'ok'      => false,
+            'message' => (string) ($coffee['error'] ?? 'Gagal mengambil QRIS live dari info.kwhotspot.online.'),
+        ], 502);
+    }
     instJson([
-        'ok'         => true,
-        'amount'     => $coffee['amount'],
-        'qr_string'  => $coffee['qr_string'],
-        'expires_at' => $coffee['expires_at'],
-        'paid'       => false,
+        'ok'            => true,
+        'amount'        => $coffee['amount'],
+        'qr_string'     => $coffee['qr_string'],
+        'merchant_name' => (string) ($coffee['merchant_name'] ?? $merchantName),
+        'provider'      => (string) ($coffee['provider'] ?? 'QRIS'),
+        'expires_at'    => $coffee['expires_at'],
+        'source'        => 'remote',
+        'paid'          => false,
     ]);
 }
 
 if ($action === 'check_coffee') {
-    $coffee = instInitCoffeeSession($qrisStatic, $minAmount, $maxAmount, $ttlSeconds, false);
-    if (!empty($coffee['paid'])) {
+    $coffee = instInitCoffeeSession($qrisStatic, $minAmount, $maxAmount, $ttlSeconds, $verifyUrl, $merchantName, false);
+    if (($coffee['source'] ?? '') !== 'remote' || (int) ($coffee['amount'] ?? 0) <= 0) {
+        instJson([
+            'ok'    => false,
+            'paid'  => false,
+            'error' => (string) ($coffee['error'] ?? 'QRIS server pusat belum tersedia. Klik Nominal Baru.'),
+        ]);
+    }
+    if (instVerifyCoffeeProof($coffee, $verifyUrl)) {
         instJson([
             'ok'      => true,
             'paid'    => true,
@@ -604,15 +781,17 @@ if ($action === 'check_coffee') {
         ]);
     }
 
-    $chk = instCheckCoffeePaid((int) $coffee['amount'], (int) $coffee['started_at'], $verifyUrl);
+    $chk = instCheckCoffeePaid((int) $coffee['amount'], (int) $coffee['started_at'], $verifyUrl, (string) ($coffee['token'] ?? ''));
     if (!empty($chk['paid'])) {
+        $paidAt = (string) ($chk['paid_at'] ?: date('Y-m-d H:i:s'));
         $_SESSION['install_coffee']['paid']    = true;
-        $_SESSION['install_coffee']['paid_at'] = (string) $chk['paid_at'];
+        $_SESSION['install_coffee']['paid_at'] = $paidAt;
+        $_SESSION['install_coffee']['proof']   = instSignCoffeeProof((int) $coffee['amount'], $paidAt, $verifyUrl);
         instJson([
             'ok'      => true,
             'paid'    => true,
             'amount'  => (int) $coffee['amount'],
-            'paid_at' => (string) $chk['paid_at'],
+            'paid_at' => $paidAt,
         ]);
     }
 
@@ -625,22 +804,31 @@ if ($action === 'check_coffee') {
     ]);
 }
 
-if ($action === 'demo_simulate_paid' && $isDemo) {
-    $coffee = instInitCoffeeSession($qrisStatic, $minAmount, $maxAmount, $ttlSeconds, false);
+if ($action === 'demo_simulate_paid' && $isDemo && $isAdminSess) {
+    $sentCsrf = (string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? $_GET['csrf'] ?? $_POST['csrf'] ?? '');
+    if (!hash_equals($csrfToken, $sentCsrf)) {
+        instJson(['ok' => false, 'message' => 'Token keamanan tidak valid.'], 403);
+    }
+    $coffee = instInitCoffeeSession($qrisStatic, $minAmount, $maxAmount, $ttlSeconds, $verifyUrl, $merchantName, false);
+    $paidAt = date('Y-m-d H:i:s');
     $_SESSION['install_coffee']['paid']    = true;
-    $_SESSION['install_coffee']['paid_at'] = date('Y-m-d H:i:s');
+    $_SESSION['install_coffee']['paid_at'] = $paidAt;
+    $_SESSION['install_coffee']['proof']   = instSignCoffeeProof((int) $coffee['amount'], $paidAt, $verifyUrl);
     instJson([
         'ok'      => true,
         'paid'    => true,
         'amount'  => (int) $coffee['amount'],
-        'paid_at' => $_SESSION['install_coffee']['paid_at'],
+        'paid_at' => $paidAt,
     ]);
 }
 
 /* ============================================================================
  * POST: JALANKAN WIZARD BUAT DATABASE
  * ============================================================================ */
-$coffee      = instInitCoffeeSession($qrisStatic, $minAmount, $maxAmount, $ttlSeconds, false);
+$coffee         = instInitCoffeeSession($qrisStatic, $minAmount, $maxAmount, $ttlSeconds, $verifyUrl, $merchantName, false);
+$activeMerchant = (string) ($coffee['merchant_name'] ?? $merchantName);
+$activeProvider = (string) ($coffee['provider'] ?? 'QRIS');
+$coffeeFetchErr = ($coffee['source'] ?? '') === 'error' ? (string) ($coffee['error'] ?? 'Gagal mengambil QRIS dari server pusat.') : '';
 $installErr  = '';
 $installDone = null;
 
@@ -655,15 +843,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'run_install') {
             throw new RuntimeException('Mode Preview (?demo=1): database lokal Anda tetap aman dan tidak ditimpa.');
         }
 
-        // Pastikan Traktir Coffee sudah benar-benar terbayar
-        if (empty($coffee['paid'])) {
-            $recheck = instCheckCoffeePaid((int) $coffee['amount'], (int) $coffee['started_at'], $verifyUrl);
+        // Pastikan Traktir Coffee sudah benar-benar terbayar & ber-proof HMAC sah
+        if (!instVerifyCoffeeProof($coffee, $verifyUrl)) {
+            $recheck = instCheckCoffeePaid((int) $coffee['amount'], (int) $coffee['started_at'], $verifyUrl, (string) ($coffee['token'] ?? ''));
             if (!empty($recheck['paid'])) {
+                $paidAt = (string) ($recheck['paid_at'] ?: date('Y-m-d H:i:s'));
                 $_SESSION['install_coffee']['paid']    = true;
-                $_SESSION['install_coffee']['paid_at'] = (string) $recheck['paid_at'];
+                $_SESSION['install_coffee']['paid_at'] = $paidAt;
+                $_SESSION['install_coffee']['proof']   = instSignCoffeeProof((int) $coffee['amount'], $paidAt, $verifyUrl);
                 $coffee = $_SESSION['install_coffee'];
             } else {
-                throw new RuntimeException('Pembayaran QRIS Traktir Coffee belum terdeteksi. Silakan selesaikan pembayaran terlebih dahulu.');
+                throw new RuntimeException('Pembayaran aktivasi QRIS belum terverifikasi. Selesaikan pembayaran terlebih dahulu.');
             }
         }
 
@@ -685,15 +875,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'run_install') {
 
 $envChecks = [
     'php'     => [
-        'label' => 'Versi PHP (' . PHP_VERSION . ')',
+        'label' => 'Runtime PHP ' . PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION,
         'ok'    => version_compare(PHP_VERSION, '8.0.0', '>='),
     ],
     'sqlite'  => [
-        'label' => 'Ekstensi PDO SQLite',
+        'label' => 'Engine Database Siap',
         'ok'    => extension_loaded('pdo_sqlite'),
     ],
     'storage' => [
-        'label' => 'Folder storage/ dapat ditulis',
+        'label' => 'Direktori Sistem Siap',
         'ok'    => is_dir(__DIR__ . '/storage') ? is_writable(__DIR__ . '/storage') : is_writable(__DIR__),
     ],
 ];
@@ -703,7 +893,7 @@ if ($baseUrl === '.') {
     $baseUrl = '';
 }
 $loginUrl   = $baseUrl . '/simple/login';
-$isPaid     = !empty($coffee['paid']);
+$isPaid     = instVerifyCoffeeProof($coffee, $verifyUrl);
 $coffeeAmt  = (int) ($coffee['amount'] ?? 25000);
 $coffeeQr   = (string) ($coffee['qr_string'] ?? '');
 $coffeeRem  = max(0, (int) ($coffee['expires_at'] ?? time()) - time());
@@ -1091,57 +1281,93 @@ html, body {
 }
 .summary-item span { color: var(--muted); }
 .summary-item strong { color: #ffffff; }
+.pw-wrap { position: relative; display: flex; align-items: center; }
+.pw-wrap input { padding-right: 40px; }
+.pw-eye {
+    position: absolute;
+    right: 8px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 14px;
+    padding: 4px 6px;
+}
+.pw-meter {
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, .2);
+    overflow: hidden;
+    margin-top: 3px;
+}
+.pw-meter > i {
+    display: block;
+    height: 100%;
+    width: 0%;
+    transition: width .2s, background .2s;
+}
+.pw-hint { font-size: 11px; color: var(--muted); font-weight: 600; }
+.sec-footer {
+    margin-top: 16px;
+    text-align: center;
+    font-size: 11.5px;
+    color: var(--muted);
+}
 </style>
 </head>
 <body>
 
 <div class="inst-wrap">
     <div class="brand-head">
-        <div class="brand-badge">🚀 DOiTWiFi · First-Time Setup Wizard</div>
-        <h1>Instalasi <span>DOiTWiFi</span></h1>
-        <p>Database <code>app.sqlite</code> &amp; <code>order.sqlite</code> belum tersedia — selesaikan langkah di bawah untuk memulai.</p>
+        <div class="brand-badge">🔒 DOiTWiFi · Secure Enterprise Setup Wizard</div>
+        <h1><span style="color:#ef4444;">DOiT</span><span>WiFi</span> Setup</h1>
+        <p>Sistem belum diinisialisasi — selesaikan aktivasi dan konfigurasi awal untuk mulai menggunakan panel.</p>
     </div>
 
     <!-- STEPPER -->
     <div class="stepper">
         <div class="step-pill <?= $installDone ? 'done' : ($isPaid ? 'done' : 'active') ?>" id="st-1">
             <span class="s-num"><?= ($isPaid || $installDone) ? '✓' : '1' ?></span>
-            <span>Traktir Coffee</span>
+            <span>Aktivasi QRIS</span>
         </div>
         <div class="step-pill <?= $installDone ? 'done' : ($isPaid ? 'active' : '') ?>" id="st-2">
             <span class="s-num"><?= $installDone ? '✓' : '2' ?></span>
-            <span>Buat Database</span>
+            <span>Konfigurasi Awal</span>
         </div>
         <div class="step-pill <?= $installDone ? 'active done' : '' ?>" id="st-3">
             <span class="s-num">3</span>
-            <span>Selesai</span>
+            <span>Siap Pakai</span>
         </div>
     </div>
 
     <div class="card">
         <?php if ($isDemo): ?>
             <div class="alert demo">
-                🧪 <b>Mode Preview (?demo=1):</b> Database lokal Anda sudah aktif dan aman — mode ini hanya untuk meninjau tampilan QRIS Traktir Coffee &amp; Wizard Instalasi.
+                🧪 <b>Mode Preview Admin:</b> Sistem lokal Anda sudah aktif &amp; terkunci aman — mode ini hanya untuk meninjau tampilan wizard.
             </div>
         <?php endif; ?>
 
         <?php if ($installErr !== ''): ?>
             <div class="alert error">⚠️ <?= instEsc($installErr) ?></div>
         <?php endif; ?>
+        <?php if ($coffeeFetchErr !== '' && !$isPaid && $installDone === null): ?>
+            <div class="alert error" id="coffee-fetch-err">⚠️ <?= instEsc($coffeeFetchErr) ?> — Pastikan layanan aktivasi server pusat sudah aktif lalu klik <b>🔄 Nominal Baru</b>.</div>
+        <?php endif; ?>
 
         <?php if ($installDone !== null): ?>
             <!-- ==================== STEP 3: SELESAI ==================== -->
             <div class="thanks-box">
                 <div class="thanks-emoji">🎉</div>
-                <h2>Instalasi Database Berhasil!</h2>
-                <p>Terima kasih telah mendukung pengembangan DOiTWiFi. Database  telah dibuat dan siap digunakan.</p>
+                <h2>Inisialisasi Sistem Berhasil!</h2>
+                <p>Terima kasih telah mendukung pengembangan DOiTWiFi. Sistem telah dibangun, diamankan, dan terkunci secara otomatis.</p>
 
                 <div class="summary-list">
-                    <div class="summary-item"><span>Database Utama</span><strong><?= instEsc($installDone['app_db']) ?></strong></div>
-                    <div class="summary-item"><span>Database Order</span><strong><?= instEsc($installDone['order_db']) ?></strong></div>
+                    <div class="summary-item"><span>Penyimpanan Utama</span><strong style="color:#86efac;">✅ <?= instEsc($installDone['app_status']) ?></strong></div>
+                    <div class="summary-item"><span>Penyimpanan Transaksi</span><strong style="color:#86efac;">✅ <?= instEsc($installDone['order_status']) ?></strong></div>
+                    <div class="summary-item"><span>Proteksi Installer</span><strong style="color:#93c5fd;">🔒 Terkunci Otomatis (<?= instEsc($installDone['locked_at']) ?>)</strong></div>
                     <div class="summary-item"><span>Username Admin</span><strong><?= instEsc($installDone['admin_user']) ?></strong></div>
                     <div class="summary-item"><span>Router MikroTik</span><strong><?= instEsc($installDone['mt_host']) ?></strong></div>
-                    <div class="summary-item"><span>Paket Contoh</span><strong><?= (int) $installDone['seeded_profiles'] ?> profil hotspot</strong></div>
+                    <div class="summary-item"><span>Paket Awal</span><strong><?= (int) $installDone['seeded_profiles'] ?> profil hotspot</strong></div>
                 </div>
 
                 <a href="<?= instEsc($loginUrl) ?>" class="btn success">🔐 Masuk ke Panel Login →</a>
@@ -1152,25 +1378,25 @@ html, body {
             <div id="panel-coffee" <?= $isPaid ? 'hidden' : '' ?>>
                 <div class="coffee-head">
                     <div class="coffee-icon">☕</div>
-                    <h2>Traktir Coffee Developer</h2>
-                    <p>Sebelum menjalankan Wizard Pembuatan Database, yuk traktir kopi developer terlebih dahulu agar proyek <b>DOiTWiFi</b> terus berkembang!</p>
+                    <h2>Aktivasi &amp; Traktir Coffee Developer</h2>
+                    <p>Dukung pengembangan berkelanjutan <b>DOiTWiFi</b> melalui QRIS di bawah ini. Setelah terbayar, wizard konfigurasi sistem langsung terbuka otomatis.</p>
                 </div>
 
                 <div class="amount-box">
-                    <div class="amount-lbl"></div>
-                    <div class="amount-val" id="coffee-amount-text">Rp <?= number_format($coffeeAmt, 0, ',', '.') ?></div>
-                    <div class="amount-note">Scan <b>QRIS   bayar</b>  terverifikasi otomatis</div>
+                    <div class="amount-lbl">Nominal Aktivasi Unik</div>
+                    <div class="amount-val" id="coffee-amount-text"><?= $coffeeAmt > 0 ? 'Rp ' . number_format($coffeeAmt, 0, ',', '.') : 'Rp -' ?></div>
+                    <div class="amount-note">Scan <b>QRIS lalu bayar sesuai nominal</b> — terverifikasi otomatis secara real-time</div>
                 </div>
 
                 <div class="qr-stage">
                     <div class="qr-frame">
-                        <div class="qr-merchant">QRIS · <?= instEsc($merchantName) ?></div>
-                        <div id="coffee-qr-box"></div>
+                        <div class="qr-merchant" id="coffee-merchant-text"><?= instEsc($activeProvider) ?> · <?= instEsc($activeMerchant) ?></div>
+                        <div id="coffee-qr-box"><?= $coffeeQr === '' ? '<div style="width:230px;height:230px;display:grid;place-items:center;text-align:center;color:#64748b;font-size:12px;font-weight:700;padding:16px;">QRIS belum termuat.<br>Klik 🔄 Nominal Baru</div>' : '' ?></div>
                     </div>
 
                     <div class="poll-pill" id="coffee-poll-status">
                         <span class="dot-pulse"></span>
-                        <span id="coffee-status-text">Menunggu pembayaran · Sisa <b id="coffee-timer">--:--</b></span>
+                        <span id="coffee-status-text"><?= $coffeeQr !== '' ? 'Menunggu pembayaran · Sisa <b id="coffee-timer">--:--</b>' : 'Menunggu koneksi QRIS server pusat...' ?></span>
                     </div>
                 </div>
 
@@ -1179,7 +1405,7 @@ html, body {
                     <button type="button" class="btn ghost" id="btn-check-now">🔍 Cek Pembayaran</button>
                     <button type="button" class="btn ghost" id="btn-new-amt">🔄 Nominal Baru</button>
                     <?php if ($isDemo): ?>
-                        <button type="button" class="btn amber" id="btn-demo-paid"></button>
+                        <button type="button" class="btn amber" id="btn-demo-paid">🧪 Simulasi Terbayar (Admin)</button>
                     <?php endif; ?>
                 </div>
             </div>
@@ -1190,22 +1416,22 @@ html, body {
                     <div class="thanks-emoji">☕🎉</div>
                     <h2>Terima Kasih Banyak!</h2>
                     <div class="thanks-chip" id="thanks-paid-chip">
-                        ✅ Terbayar · Rp <?= number_format($coffeeAmt, 0, ',', '.') ?>
+                        ✅ Terverifikasi · Rp <?= number_format($coffeeAmt, 0, ',', '.') ?>
                     </div>
                     <p>
-                        Terima kasih atas traktiran kopinya! Pembayaran Anda sudah terverifikasi otomatis.
+                        Pembayaran aktivasi Anda telah terverifikasi otomatis oleh server.
                         Semoga <b>DOiTWiFi</b> membawa berkah dan kelancaran usaha Wi-Fi Anda.
                     </p>
                     <button type="button" class="btn success" id="btn-goto-wizard">
-                        🚀 Lanjut ke Wizard Buat Database →
+                        🚀 Lanjut ke Konfigurasi Sistem →
                     </button>
                 </div>
             </div>
 
-            <!-- ==================== STEP 2: WIZARD BUAT DATABASE ==================== -->
+            <!-- ==================== STEP 2: KONFIGURASI SISTEM ==================== -->
             <div id="panel-wizard" <?= $isPaid ? '' : 'hidden' ?>>
                 <div class="alert ok">
-                    ☕ <b>Terima kasih atas traktiran kopinya!</b> Pembayaran Rp <span id="wiz-paid-amt"><?= number_format($coffeeAmt, 0, ',', '.') ?></span> terverifikasi. Silakan lengkapi data awal untuk membuat database.
+                    ☕ <b>Aktivasi terverifikasi!</b> Pembayaran Rp <span id="wiz-paid-amt"><?= number_format($coffeeAmt, 0, ',', '.') ?></span> diterima. Lengkapi akun admin dan pengaturan awal di bawah ini.
                 </div>
 
                 <div class="env-grid">
@@ -1217,19 +1443,24 @@ html, body {
                     <?php endforeach; ?>
                 </div>
 
-                <form method="post" action="install.php<?= $isDemo ? '?demo=1' : '' ?>" autocomplete="off">
+                <form method="post" action="install.php<?= $isDemo ? '?demo=1' : '' ?>" id="inst-form" autocomplete="off">
                     <input type="hidden" name="csrf" value="<?= instEsc($csrfToken) ?>">
                     <input type="hidden" name="action" value="run_install">
 
-                    <div class="sec-title">1. Akun Admin Utama</div>
+                    <div class="sec-title">1. Akun Administrator Utama</div>
                     <div class="form-grid">
                         <div class="field">
                             <label for="admin_user">Username Admin</label>
-                            <input id="admin_user" name="admin_user" type="text" value="<?= instEsc($_POST['admin_user'] ?? 'root') ?>" required>
+                            <input id="admin_user" name="admin_user" type="text" value="<?= instEsc($_POST['admin_user'] ?? 'admin') ?>" required>
                         </div>
                         <div class="field">
                             <label for="admin_pass">Password Admin (min. 6 karakter)</label>
-                            <input id="admin_pass" name="admin_pass" type="password" placeholder="Masukkan password kuat" minlength="6" required>
+                            <div class="pw-wrap">
+                                <input id="admin_pass" name="admin_pass" type="password" placeholder="Buat password kuat" minlength="6" required>
+                                <button type="button" class="pw-eye" id="btn-eye-admin" title="Lihat/Sembunyikan">👁️</button>
+                            </div>
+                            <div class="pw-meter"><i id="pw-bar"></i></div>
+                            <span class="pw-hint" id="pw-hint">Gunakan kombinasi huruf &amp; angka</span>
                         </div>
                         <div class="field full">
                             <label for="admin_phone">No. WhatsApp Admin (Opsional)</label>
@@ -1237,7 +1468,7 @@ html, body {
                         </div>
                     </div>
 
-                    <div class="sec-title">2. Koneksi Router MikroTik (Opsional — Bisa Diatur Nanti)</div>
+                    <div class="sec-title">2. Koneksi Router MikroTik (Opsional — Dapat Diatur Nanti)</div>
                     <div class="form-grid">
                         <div class="field">
                             <label for="mt_host">IP / Host MikroTik</label>
@@ -1253,10 +1484,13 @@ html, body {
                         </div>
                         <div class="field">
                             <label for="mt_pass">Password MikroTik</label>
-                            <input id="mt_pass" name="mt_pass" type="password" value="<?= instEsc($_POST['mt_pass'] ?? '') ?>" placeholder="Password API MikroTik">
+                            <div class="pw-wrap">
+                                <input id="mt_pass" name="mt_pass" type="password" value="<?= instEsc($_POST['mt_pass'] ?? '') ?>" placeholder="Password API MikroTik">
+                                <button type="button" class="pw-eye" id="btn-eye-mt" title="Lihat/Sembunyikan">👁️</button>
+                            </div>
                         </div>
                         <div class="field">
-                            <label for="hotspot_dns">Nama Brand Hotspot</label>
+                            <label for="hotspot_dns">Nama Brand (pakai @ untuk 2 warna)</label>
                             <input id="hotspot_dns" name="hotspot_dns" type="text" value="<?= instEsc($_POST['hotspot_dns'] ?? 'DOiT@WiFi') ?>">
                         </div>
                         <div class="field">
@@ -1271,16 +1505,17 @@ html, body {
 
                     <label class="check-row">
                         <input type="checkbox" name="seed_profiles" value="1" checked>
-                        <span>Buat 4 paket contoh hotspot awal (1 HARI, 6 HARI, 13 HARI, 1 BULAN) di <code>profiles</code></span>
+                        <span>Sertakan 4 paket contoh hotspot awal (1 HARI, 6 HARI, 13 HARI, 1 BULAN)</span>
                     </label>
 
-                    <button type="submit" class="btn primary">
-                        🗄️ Buat Database  Sekarang
+                    <button type="submit" class="btn primary" id="btn-run-install">
+                        🚀 Inisialisasi &amp; Kunci Sistem Sekarang
                     </button>
                 </form>
             </div>
         <?php endif; ?>
     </div>
+    <div class="sec-footer">🛡️ Dilindungi Segel Integritas SHA-256 · Instalasi otomatis terkunci setelah selesai</div>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
@@ -1294,8 +1529,17 @@ html, body {
         remaining: <?= $coffeeRem ?>,
         isPaid:    <?= $isPaid ? 'true' : 'false' ?>,
         isDone:    <?= $installDone !== null ? 'true' : 'false' ?>,
-        demoQuery: <?= json_encode($demoQuery) ?>
+        demoQuery: <?= json_encode($demoQuery) ?>,
+        csrf:      <?= json_encode($csrfToken) ?>
     };
+
+    // Proteksi ringan sisi browser (anti inspect/edit elemen sembarangan)
+    document.addEventListener('contextmenu', (e) => { if (!e.target.closest('input,textarea')) e.preventDefault(); });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'F12' || (e.ctrlKey && e.shiftKey && ['I','J','C'].includes(e.key.toUpperCase())) || (e.ctrlKey && e.key.toUpperCase() === 'U')) {
+            e.preventDefault();
+        }
+    });
 
     if (CFG.isDone) return;
 
@@ -1358,8 +1602,27 @@ html, body {
         if (s2) { s2.classList.add('active'); }
     }
 
+    function startCoffeeTimers() {
+        clearInterval(cdTimer);
+        clearInterval(pollTimer);
+        if (CFG.isPaid || !CFG.qrString || CFG.amount <= 0) return;
+        const stText = $('coffee-status-text');
+        if (stText && !$('coffee-timer')) {
+            stText.innerHTML = 'Menunggu pembayaran · Sisa <b id="coffee-timer">--:--</b>';
+        }
+        updateTimer();
+        cdTimer   = setInterval(updateTimer, 1000);
+        pollTimer = setInterval(() => checkPayment(false), 4000);
+    }
+
     async function checkPayment(manual = false) {
         if (CFG.isPaid) return;
+        if (!CFG.qrString || CFG.amount <= 0) {
+            if (manual && $('coffee-status-text')) {
+                $('coffee-status-text').textContent = 'QRIS belum termuat — klik 🔄 Nominal Baru';
+            }
+            return;
+        }
         const stText = $('coffee-status-text');
         if (manual && stText) stText.textContent = 'Memeriksa mutasi QRIS...';
         try {
@@ -1403,33 +1666,91 @@ html, body {
     $('btn-check-now')?.addEventListener('click', () => checkPayment(true));
 
     $('btn-new-amt')?.addEventListener('click', async () => {
+        const btn = $('btn-new-amt');
+        if (btn) btn.disabled = true;
         try {
-            const res  = await fetch(`install.php?action=refresh_coffee${CFG.demoQuery}`, { cache: 'no-store' });
+            const res  = await fetch(`install.php?action=refresh_coffee${CFG.demoQuery}`, {
+                cache: 'no-store',
+                headers: { 'X-CSRF-Token': CFG.csrf }
+            });
             const data = await res.json();
-            if (data && data.ok) {
+            if (data && data.ok && data.qr_string) {
                 CFG.amount    = data.amount;
                 CFG.qrString  = data.qr_string;
                 CFG.remaining = Math.max(60, (data.expires_at || 0) - Math.floor(Date.now() / 1000));
                 $('coffee-amount-text').textContent = rp(CFG.amount);
+                if (data.merchant_name && $('coffee-merchant-text')) {
+                    $('coffee-merchant-text').textContent = (data.provider || 'QRIS') + ' · ' + data.merchant_name;
+                }
+                const errBanner = $('coffee-fetch-err');
+                if (errBanner) errBanner.hidden = true;
                 renderQr(CFG.qrString);
-                updateTimer();
+                startCoffeeTimers();
+            } else if ($('coffee-status-text')) {
+                $('coffee-status-text').textContent = (data && data.message) ? data.message : 'Gagal memuat QRIS dari server pusat';
             }
-        } catch { /* ignore */ }
+        } catch {
+            if ($('coffee-status-text')) {
+                $('coffee-status-text').textContent = 'Gagal terhubung ke server pusat';
+            }
+        } finally {
+            if (btn) btn.disabled = false;
+        }
     });
 
     $('btn-demo-paid')?.addEventListener('click', async () => {
-        const res  = await fetch(`install.php?action=demo_simulate_paid${CFG.demoQuery}`, { cache: 'no-store' });
+        const res  = await fetch(`install.php?action=demo_simulate_paid${CFG.demoQuery}`, {
+            cache: 'no-store',
+            headers: { 'X-CSRF-Token': CFG.csrf }
+        });
         const data = await res.json();
         if (data && data.paid) {
             showThanksScreen(data.amount || CFG.amount);
         }
     });
 
-    if (!CFG.isPaid) {
+    // Toggle lihat/sembunyikan password + indikator kekuatan password
+    const bindEye = (btnId, inpId) => {
+        $(btnId)?.addEventListener('click', () => {
+            const inp = $(inpId);
+            if (!inp) return;
+            inp.type = inp.type === 'password' ? 'text' : 'password';
+        });
+    };
+    bindEye('btn-eye-admin', 'admin_pass');
+    bindEye('btn-eye-mt', 'mt_pass');
+
+    $('admin_pass')?.addEventListener('input', (e) => {
+        const v = String(e.target.value || '');
+        const bar = $('pw-bar');
+        const hint = $('pw-hint');
+        if (!bar || !hint) return;
+        let score = 0;
+        if (v.length >= 6) score++;
+        if (v.length >= 10) score++;
+        if (/[A-Z]/.test(v) && /[a-z]/.test(v)) score++;
+        if (/\d/.test(v)) score++;
+        if (/[^A-Za-z0-9]/.test(v)) score++;
+        const widths = ['0%', '25%', '50%', '75%', '90%', '100%'];
+        const colors = ['#64748b', '#ef4444', '#f59e0b', '#3b82f6', '#22c55e', '#16a34a'];
+        const labels = ['Gunakan kombinasi huruf & angka', 'Terlalu lemah', 'Cukup — tambahkan angka/simbol', 'Bagus', 'Kuat', 'Sangat Kuat'];
+        bar.style.width = widths[score];
+        bar.style.background = colors[score];
+        hint.textContent = labels[score];
+        hint.style.color = colors[score];
+    });
+
+    $('inst-form')?.addEventListener('submit', () => {
+        const btn = $('btn-run-install');
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = '⏳ Menginisialisasi & Mengunci Sistem...';
+        }
+    });
+
+    if (!CFG.isPaid && CFG.qrString && CFG.amount > 0) {
         renderQr(CFG.qrString);
-        updateTimer();
-        cdTimer   = setInterval(updateTimer, 1000);
-        pollTimer = setInterval(() => checkPayment(false), 4000);
+        startCoffeeTimers();
     }
 })();
 </script>
